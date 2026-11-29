@@ -1,0 +1,7 @@
+.idea
+.venv
+__pycache__/
+*.pyc
+.env
+docs
+docker-compose.override.yaml
