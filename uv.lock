@@ -355,7 +355,6 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "psycopg", extra = ["binary"] },
-    { name = "pytest" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -370,7 +369,6 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
-    { name = "pytest", specifier = ">=9.2.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
 
