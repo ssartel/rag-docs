@@ -1,7 +1,9 @@
-from starlette.testclient import TestClient
+from fastapi.testclient import TestClient
+
 from rag_docs.main import app
 
 client = TestClient(app)
+
 
 def test_health():
     response = client.get("/health")
