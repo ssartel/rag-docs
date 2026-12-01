@@ -1,7 +1,7 @@
 [project]
 name = "rag-docs"
 version = "0.1.0"
-description = "Add your description here"
+description = "RAG question answering over company documents with code-verified citations and refusals"
 readme = "README.md"
 authors = [
     { name = "Alexandr Tkachenko", email = "sunxsanich@gmail.com" }
@@ -15,6 +15,9 @@ dependencies = [
 
 [project.scripts]
 rag-docs = "rag_docs:main"
+
+[tool.uv]
+required-version = "==0.13.10"
 
 [tool.ruff]
 line-length = 100
@@ -32,8 +35,7 @@ select = [
     "N", # pep8-naming
     "RUF", # ruff-specific
     "PT", # flake8-pytest-style
-    "T20", # no print - logging only
-    "S", # flake8-bandit: feeds are untrusted input
+    "S", # flake8-bandit: security check
     "DTZ", # no naive datetimes
     "PTH", # pathlib over os.path
     "LOG", # flake8-logging
