@@ -16,6 +16,10 @@
 #
 # Change the host in the "rule" label to the domain you want to use.
 # Names under .localhost resolve to 127.0.0.1 without editing the hosts file.
+#
+# The app is attached to two networks (its stack's default and proxy), so the
+# traefik.docker.network label tells Traefik to reach it through proxy, the one
+# Traefik is on. Without it Traefik may pick the default network and return 502/504.
 
 services:
   app:
@@ -24,6 +28,7 @@ services:
       - proxy
     labels:
       - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
       - "traefik.http.routers.rag-docs.rule=Host(`rag-docs.localhost`)"
       - "traefik.http.routers.rag-docs.entrypoints=web"
       - "traefik.http.services.rag-docs.loadbalancer.server.port=8000"
