@@ -1,0 +1,33 @@
+# Optional local override: serve the API through an external Traefik reverse proxy.
+#
+# Without this file the API is available at http://localhost:8000 (see APP_PORT in .env).
+#
+# Requirements:
+#   - a running Traefik instance with an entrypoint named "web"
+#   - an existing Docker network named "proxy" that Traefik is attached to
+#     (create it once with: docker network create proxy)
+#
+# Usage:
+#   cp docker-compose.override.yaml.example docker-compose.override.yaml
+#   docker compose up -d --build
+#
+# Docker Compose loads docker-compose.override.yaml automatically, no -f flag needed.
+# The override file is git-ignored, so local changes stay on your machine.
+#
+# Change the host in the "rule" label to the domain you want to use.
+# Names under .localhost resolve to 127.0.0.1 without editing the hosts file.
+
+services:
+  app:
+    networks:
+      - default
+      - proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.rag-docs.rule=Host(`rag-docs.localhost`)"
+      - "traefik.http.routers.rag-docs.entrypoints=web"
+      - "traefik.http.services.rag-docs.loadbalancer.server.port=8000"
+
+networks:
+  proxy:
+    external: true

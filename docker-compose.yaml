@@ -24,11 +24,8 @@ services:
       start_interval: 2s
     networks:
       - default
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.rag-docs.rule=Host(`rag-docs.loc`)"
-      - "traefik.http.routers.rag-docs.entrypoints=web"
-      - "traefik.http.services.rag-docs.loadbalancer.server.port=8000"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
 
   db:
     image: pgvector/pgvector:pg19-trixie
@@ -47,6 +44,9 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
+    ports:
+      # Localhost only, for the IDE's database tool: the server must not be reachable from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
 
 volumes:
   pgdata:
