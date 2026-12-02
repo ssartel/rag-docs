@@ -1,0 +1,7 @@
+Records Retention Summary
+
+This plain text file has no Markdown headings. Its first line is just ordinary text.
+
+The archive policy defines how long records are kept. Invoices are kept for ten years because of accounting rules. Employment contracts are kept for the duration of the employment and for three years after it ends. Meeting notes are kept for two years unless they record a decision about money or contracts. Email is kept for five years and then deleted automatically. Chat messages are kept for one year. Source code is kept for as long as the product is supported, and for one more year after that. Backups of production databases are kept for 35 days. Logs from production systems are kept for 90 days, or for one year if they relate to a security incident. Customer data is deleted within 30 days after the end of the contract, unless the law requires a longer period. Paper documents with personal data are shredded, never thrown into ordinary waste. When in doubt, employees ask the legal team before deleting anything. Deleting records that are subject to a legal hold is forbidden and can lead to disciplinary action. The legal team announces every legal hold by email and lists the affected systems.
+
+Questions about retention go to legal@acme.example.
