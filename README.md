@@ -25,7 +25,7 @@ answer is worse than "I don't know". So this project is built around three rules
 | Stage | Result | Status |
 | --- | --- | --- |
 | 0. Skeleton | API and database start with one command, CI is green | ✅ Done |
-| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | 🚧 In progress: data models and PDF parsing done |
+| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | 🚧 In progress: data models, PDF and Markdown parsing done |
 | 2. Embeddings and storage | Chunks with vectors in pgvector, idempotent re-upload, documents API | Planned |
 | 3. Retrieval and evaluation | Hybrid search (vectors + full text, Reciprocal Rank Fusion), hit@k and MRR on a question set | Planned |
 | 4. Answers with citations | `POST /ask` with verified citations and refusals | Planned |
@@ -139,7 +139,27 @@ Known limitations:
   sentence, so that last line moves to the next page.
 - Multi-column layouts may mix the text of the columns.
 
-### Markdown, plain text and chunking
+### Markdown (done)
+
+- One section per heading. Each section knows its full heading path, for example
+  `Employee Handbook > Vacation > Carry-over`. Text before the first heading gets an empty path.
+- Headings follow the [CommonMark](https://spec.commonmark.org/) rules for `#` headings: up to
+  three spaces of indentation, a space after the hashes (`#hashtag` is text), an optional
+  closing run of hashes (`## Parking ##`). Skipped levels (`#` followed by `###`) are handled.
+- Lines inside fenced code blocks (```` ``` ```` or `~~~`) are never headings. A fence is closed
+  only by the same character, at least as long, as CommonMark requires.
+- A heading directly followed by a subheading produces no section of its own: its title is part
+  of the paths below it.
+- Line breaks inside paragraphs are kept (lists, tables and code depend on them). Windows line
+  endings and a UTF-8 byte order mark are handled.
+
+Known limitations:
+
+- Setext headings (a line underlined with `===` or `---`) stay ordinary text.
+- YAML front matter becomes part of the first section's text.
+- Inline formatting in headings (`**bold**`, links) is kept as written.
+
+### Plain text and chunking
 
 In progress.
 
@@ -152,6 +172,7 @@ src/rag_docs/
   ingestion/
     models.py          Document, Section, Chunk
     pdf.py             PDF → sections
+    markdown.py        Markdown → sections with heading paths
     errors.py          DocumentLoadError: a file that cannot be read
 tests/                 unit tests and small fixture files
 test_data/
