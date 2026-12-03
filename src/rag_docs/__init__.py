@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from rag-docs!")
+"""RAG question answering over company documents with code-verified citations."""

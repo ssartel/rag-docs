@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-rag-docs = "rag_docs:main"
+rag-docs = "rag_docs.cli:main"
 
 [tool.uv]
 required-version = "==0.13.10"
