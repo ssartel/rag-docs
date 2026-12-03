@@ -5,8 +5,13 @@ from pathlib import Path
 import pytest
 from pypdf import PdfWriter
 
-from rag_docs.ingestion.errors import DocumentLoadError
-from rag_docs.ingestion.loaders import SUPPORTED_EXTENSIONS, load_document, load_file
+from rag_docs.ingestion.errors import DocumentLoadError, UnsupportedFileTypeError
+from rag_docs.ingestion.loaders import (
+    SUPPORTED_EXTENSIONS,
+    check_file_type,
+    load_document,
+    load_file,
+)
 from rag_docs.ingestion.markdown import parse_markdown
 from rag_docs.ingestion.models import Document, Section
 from rag_docs.ingestion.pdf import parse_pdf
@@ -152,3 +157,17 @@ def test_pdf_without_text_layer_is_rejected() -> None:
 def test_pdf_errors_reach_the_caller() -> None:
     with pytest.raises(DocumentLoadError, match="not a readable PDF"):
         load_document("broken.pdf", b"plain text, not a PDF")
+
+
+@pytest.mark.parametrize("name", ["notes.md", "NOTES.TXT", "scan.pdf"])
+def test_supported_file_type_passes_the_check(name: str) -> None:
+    check_file_type(name)
+
+
+@pytest.mark.parametrize("name", ["table.csv", "README", "notes.txt.bak"])
+def test_unsupported_file_type_has_its_own_error(name: str) -> None:
+    # The API answers it with 415 before reading the file; other load errors are 422.
+    with pytest.raises(UnsupportedFileTypeError, match="not supported"):
+        check_file_type(name)
+    with pytest.raises(UnsupportedFileTypeError, match="not supported"):
+        load_document(name, b"Text.")
