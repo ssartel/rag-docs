@@ -1,4 +1,4 @@
-"""Shared fixtures: a real PostgreSQL with pgvector for integration tests.
+"""Shared fixtures: a fake embedder for every test, a real database for integration tests.
 
 Integration tests run against the database in TEST_DATABASE_URL (from the environment or
 .env) and are skipped when it is not set, so `uv run pytest` works without a database.
@@ -6,7 +6,9 @@ CI sets it, with pgvector as a service container. The tests drop and empty table
 database name must end with "test": the development database can never be wiped by mistake.
 """
 
-from collections.abc import Iterator
+import hashlib
+import math
+from collections.abc import Callable, Iterator, Sequence
 
 import psycopg
 import pytest
@@ -14,6 +16,43 @@ from psycopg.conninfo import conninfo_to_dict
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from rag_docs.storage.schema import migrate
+
+
+class FakeEmbedder:
+    """Deterministic vectors without network access: equal texts get equal vectors.
+
+    Every call is recorded, so a test can check that nothing was embedded.
+    """
+
+    def __init__(self, dimensions: int = 1024, model: str = "fake-embedding-model") -> None:
+        self.dimensions = dimensions
+        self.model = model
+        self.calls: list[list[str]] = []
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        self.calls.append(list(texts))
+        return [self._vector(text) for text in texts]
+
+    @property
+    def embedded_texts(self) -> list[str]:
+        return [text for call in self.calls for text in call]
+
+    def _vector(self, text: str) -> list[float]:
+        seed = hashlib.sha256(text.encode()).digest()
+        values = [math.sin(seed[i % len(seed)] + i) for i in range(self.dimensions)]
+        norm = math.sqrt(sum(value * value for value in values))
+        return [value / norm for value in values]
+
+
+@pytest.fixture
+def embedder() -> FakeEmbedder:
+    return FakeEmbedder()
+
+
+@pytest.fixture
+def make_embedder() -> Callable[..., FakeEmbedder]:
+    """For tests that need another model name or dimension."""
+    return FakeEmbedder
 
 
 class _TestEnvironment(BaseSettings):
