@@ -25,7 +25,7 @@ answer is worse than "I don't know". So this project is built around three rules
 | Stage | Result | Status |
 | --- | --- | --- |
 | 0. Skeleton | API and database start with one command, CI is green | ✅ Done |
-| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | 🚧 In progress: data models, PDF and Markdown parsing done |
+| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | 🚧 In progress: data models and loaders for PDF, Markdown and plain text done; chunking next |
 | 2. Embeddings and storage | Chunks with vectors in pgvector, idempotent re-upload, documents API | Planned |
 | 3. Retrieval and evaluation | Hybrid search (vectors + full text, Reciprocal Rank Fusion), hit@k and MRR on a question set | Planned |
 | 4. Answers with citations | `POST /ask` with verified citations and refusals | Planned |
@@ -159,7 +159,31 @@ Known limitations:
 - YAML front matter becomes part of the first section's text.
 - Inline formatting in headings (`**bold**`, links) is kept as written.
 
-### Plain text and chunking
+### Plain text (done)
+
+- The whole file is one section with an empty heading path: plain text has no markup, so a
+  short first line or a line starting with `#` stays ordinary text.
+- Paragraphs, line breaks inside them, Windows line endings and a UTF-8 byte order mark are
+  handled the same way as in Markdown.
+
+### Loading files (done)
+
+- The file extension picks the parser, in any letter case: `.md`, `.txt` or `.pdf`. Any other
+  type is rejected with an error that names it and lists the supported types.
+- Markdown and plain text must be UTF-8 (a byte order mark is fine). Files in other encodings,
+  such as Windows-1250 or UTF-16, are rejected with a clear error instead of being loaded as
+  garbled text that would later break citation checks.
+- A file without any text (empty, only whitespace, a scanned PDF) is rejected: it could never be
+  found or cited.
+- Every problem with a file raises `DocumentLoadError` with a message meant for the user who
+  uploaded it.
+
+Known limitations:
+
+- Only UTF-8 text; the encoding is not guessed.
+- The type is decided by the extension alone, not by the contents.
+
+### Chunking
 
 In progress.
 
@@ -173,6 +197,8 @@ src/rag_docs/
     models.py          Document, Section, Chunk
     pdf.py             PDF → sections
     markdown.py        Markdown → sections with heading paths
+    text.py            plain text → one section; line handling shared with Markdown
+    loaders.py         file name + bytes → Document: picks the parser, decodes UTF-8
     errors.py          DocumentLoadError: a file that cannot be read
 tests/                 unit tests and small fixture files
 test_data/

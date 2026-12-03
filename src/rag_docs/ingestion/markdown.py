@@ -12,6 +12,7 @@ code). Paragraphs are separated by exactly one blank line, as for every other fo
 import re
 
 from rag_docs.ingestion.models import Section
+from rag_docs.ingestion.text import join_lines, split_lines
 
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t](.*))?")
 """An opening run of 1-6 hashes, then a space or tab and the title, or the end of the line.
@@ -22,8 +23,6 @@ _CLOSING_HASHES = re.compile(r"(?:^|[ \t]+)#+[ \t]*$")
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 """A code fence: three or more backticks or tildes, then an optional info string ("bash")."""
-
-_EXTRA_BLANK_LINES = re.compile(r"\n{3,}")
 
 
 def parse_markdown(text: str) -> tuple[Section, ...]:
@@ -39,13 +38,13 @@ def parse_markdown(text: str) -> tuple[Section, ...]:
     fence: str | None = None  # opening fence of the code block we are in, if any
 
     def close_section() -> None:
-        body = _join_lines(lines)
+        body = join_lines(lines)
         if body:
             path = tuple(title for _, title in headings)
             sections.append(Section(heading_path=path, text=body))
         lines.clear()
 
-    for line in _split_lines(text):
+    for line in split_lines(text):
         if fence is not None:
             if _closes_fence(line, fence):
                 fence = None
@@ -64,16 +63,6 @@ def parse_markdown(text: str) -> tuple[Section, ...]:
             lines.append(line)
     close_section()
     return tuple(sections)
-
-
-def _split_lines(text: str) -> list[str]:
-    """Split into lines, accepting Windows (\\r\\n) and old Mac (\\r) line endings.
-
-    A UTF-8 byte order mark would hide a heading on the first line, so it is dropped here
-    even if the loader already removed it.
-    """
-    text = text.removeprefix("\N{BYTE ORDER MARK}").replace("\r\n", "\n").replace("\r", "\n")
-    return text.split("\n")
 
 
 def _parse_heading(line: str) -> tuple[int, str] | None:
@@ -112,12 +101,3 @@ def _closes_fence(line: str, fence: str) -> bool:
         and len(match[1]) >= len(fence)
         and not match[2].strip()
     )
-
-
-def _join_lines(lines: list[str]) -> str:
-    """Join lines back into text: no trailing spaces, one blank line between paragraphs.
-
-    Leading spaces are kept: they carry the structure of nested lists and code.
-    """
-    text = "\n".join(line.rstrip() for line in lines)
-    return _EXTRA_BLANK_LINES.sub("\n\n", text).strip("\n")
