@@ -19,6 +19,27 @@ permissions:
 jobs:
   lint-and-test:
     runs-on: ubuntu-24.04
+
+    # The same image as docker-compose.yaml: integration tests run on the real pgvector.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg19-trixie
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U rag -d rag_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      # Without it the integration tests are skipped; here they must run.
+      TEST_DATABASE_URL: postgresql://rag:rag@localhost:5432/rag_test
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
