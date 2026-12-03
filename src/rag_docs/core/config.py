@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Self
 
-from pydantic import Field, PostgresDsn, model_validator
+from pydantic import Field, HttpUrl, PostgresDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +28,24 @@ class Settings(BaseSettings):
     # settings itself, so it can be tested without a DATABASE_URL.
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=200, ge=0)
+
+    # Model provider: any OpenAI-compatible API. Switching from DeepInfra to OpenAI or to a
+    # local server (Ollama, vLLM) is a change of these values, not of the code.
+    llm_base_url: HttpUrl = HttpUrl("https://api.deepinfra.com/v1/openai")
+    # SecretStr hides the key in repr() and logs; get_secret_value() reads it. An empty value
+    # (LLM_API_KEY= copied from .env.example) fails here, not as a 401 on the first upload.
+    llm_api_key: SecretStr = Field(min_length=1)
+    llm_timeout: float = Field(default=60.0, gt=0)  # seconds per request
+    llm_max_retries: int = Field(default=2, ge=0)
+
+    embedding_model: str = Field(default="BAAI/bge-m3", min_length=1)
+    # Must match the vector(N) column of the chunks table: checked when the app starts.
+    embedding_dimensions: int = Field(default=1024, gt=0)
+    # Texts per embeddings request. Providers limit the batch size and the request size.
+    embedding_batch_size: int = Field(default=32, gt=0)
+
+    # Largest file POST /documents accepts, in bytes.
+    max_upload_size: int = Field(default=10 * 1024 * 1024, gt=0)
 
     @model_validator(mode="after")
     def _overlap_is_smaller_than_chunk_size(self) -> Self:

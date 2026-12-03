@@ -11,7 +11,7 @@ a file without any text.
 from collections.abc import Callable
 from pathlib import Path, PurePath
 
-from rag_docs.ingestion.errors import DocumentLoadError
+from rag_docs.ingestion.errors import DocumentLoadError, UnsupportedFileTypeError
 from rag_docs.ingestion.markdown import parse_markdown
 from rag_docs.ingestion.models import Document, Section
 from rag_docs.ingestion.pdf import parse_pdf
@@ -47,26 +47,39 @@ def load_document(source_name: str, data: bytes) -> Document:
     parser, and it is kept as the document's source_name. data is bytes, not str: only the
     parser knows how to read them (a PDF is binary, text formats are decoded here).
 
-    Raises DocumentLoadError if the type is not supported, the file cannot be read or it
-    contains no text.
+    Raises DocumentLoadError if the type is not supported (UnsupportedFileTypeError), the
+    file cannot be read or it contains no text.
     """
-    extension = PurePath(source_name).suffix.lower()
-    parser = _PARSERS.get(extension)
-    if parser is None:
-        what = f"'{extension}' files are" if extension else "files without an extension are"
-        msg = f"{what} not supported; supported types: {', '.join(sorted(_PARSERS))}"
-        raise DocumentLoadError(msg)
-
+    parser = _parser_for(source_name)
     sections = parser(data)
     # A document without text can never be found or cited. Rejecting it here tells the user
     # why at upload time; storing it would fail silently later.
     if not sections:
         msg = "the file contains no text"
-        if extension == ".pdf":
+        if parser is parse_pdf:
             msg += ": scanned PDFs without a text layer are not supported"
         raise DocumentLoadError(msg)
 
     return Document(source_name=source_name, sections=sections)
+
+
+def check_file_type(source_name: str) -> None:
+    """Raise UnsupportedFileTypeError unless the file name has a supported extension.
+
+    For a check before the file is read: the API answers 415 without reading the upload.
+    """
+    _parser_for(source_name)
+
+
+def _parser_for(source_name: str) -> Parser:
+    """Return the parser for the file's extension, in any letter case."""
+    extension = PurePath(source_name).suffix.lower()
+    parser = _PARSERS.get(extension)
+    if parser is None:
+        what = f"'{extension}' files are" if extension else "files without an extension are"
+        msg = f"{what} not supported; supported types: {', '.join(sorted(_PARSERS))}"
+        raise UnsupportedFileTypeError(msg)
+    return parser
 
 
 def load_file(path: Path) -> Document:

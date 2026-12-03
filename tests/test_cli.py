@@ -1,0 +1,78 @@
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import psycopg
+import pytest
+
+from rag_docs import cli
+from rag_docs.core.config import get_settings
+from rag_docs.ingestion.pipeline import IngestStatus
+
+if TYPE_CHECKING:
+    from tests.conftest import FakeEmbedder
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    (tmp_path / "b-handbook.md").write_bytes(b"# Handbook\n\nVacation is 25 days.\n")
+    (tmp_path / "a-empty.txt").write_bytes(b"")
+    (tmp_path / "C-NOTES.TXT").write_bytes(b"Notes.")
+    (tmp_path / "table.csv").write_bytes(b"a,b")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "nested.md").write_bytes(b"# Not ingested\n\nText.")
+    return tmp_path
+
+
+def test_supported_files_are_ingested_and_broken_ones_reported(
+    conn: psycopg.Connection, embedder: FakeEmbedder, folder: Path
+) -> None:
+    outcomes = list(cli.ingest_folder(conn, embedder, folder, chunk_size=1000, chunk_overlap=0))
+
+    assert [outcome.path.name for outcome in outcomes] == [
+        "C-NOTES.TXT",
+        "a-empty.txt",
+        "b-handbook.md",
+    ]
+    notes, empty, handbook = outcomes
+    assert notes.result is not None
+    assert notes.result.status == IngestStatus.CREATED
+    assert (empty.result, empty.error) == (None, "the file contains no text")
+    assert handbook.result is not None
+    assert handbook.result.status == IngestStatus.CREATED
+
+
+def test_second_run_changes_nothing(
+    conn: psycopg.Connection, embedder: FakeEmbedder, folder: Path
+) -> None:
+    list(cli.ingest_folder(conn, embedder, folder, chunk_size=1000, chunk_overlap=0))
+    embedder.calls.clear()
+
+    outcomes = cli.ingest_folder(conn, embedder, folder, chunk_size=1000, chunk_overlap=0)
+
+    statuses = [outcome.result.status for outcome in outcomes if outcome.result is not None]
+    assert statuses == [IngestStatus.UNCHANGED, IngestStatus.UNCHANGED]
+    assert embedder.calls == []
+
+
+@pytest.fixture
+def environment(migrated_database: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("DATABASE_URL", migrated_database)
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("environment")
+def test_migrate_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["migrate"]) == 0
+    assert capsys.readouterr().out == ""  # the schema is up to date: nothing applied
+
+
+@pytest.mark.usefixtures("environment")
+def test_ingest_command_needs_a_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["ingest", str(tmp_path / "missing")]) == 2
+    assert "not a folder" in capsys.readouterr().err
