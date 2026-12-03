@@ -25,7 +25,7 @@ answer is worse than "I don't know". So this project is built around three rules
 | Stage | Result | Status |
 | --- | --- | --- |
 | 0. Skeleton | API and database start with one command, CI is green | ✅ Done |
-| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | 🚧 In progress: data models and loaders for PDF, Markdown and plain text done; chunking next |
+| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | 🚧 In review: loaders and chunking done |
 | 2. Embeddings and storage | Chunks with vectors in pgvector, idempotent re-upload, documents API | Planned |
 | 3. Retrieval and evaluation | Hybrid search (vectors + full text, Reciprocal Rank Fusion), hit@k and MRR on a question set | Planned |
 | 4. Answers with citations | `POST /ask` with verified citations and refusals | Planned |
@@ -75,6 +75,8 @@ Settings are read from environment variables and from `.env` (see `.env.example`
 | `POSTGRES_PORT` | Docker Compose | `5432` | Host port of the database, for a local database client. |
 | `APP_PORT` | Docker Compose | `8000` | Host port of the API. |
 | `DATABASE_URL` | The app | (required) | PostgreSQL connection string. Inside Docker Compose it is set automatically to the `db` service; the value in `.env` is for running the app or tests on the host. |
+| `CHUNK_SIZE` | The app | `1000` | Maximum chunk length in characters, separators and overlap included. |
+| `CHUNK_OVERLAP` | The app | `200` | At most this many characters from the end of a chunk are repeated at the start of the next one, as whole sentences. Must be less than `CHUNK_SIZE`, otherwise loading the settings fails. |
 
 ## Local development
 
@@ -183,9 +185,30 @@ Known limitations:
 - Only UTF-8 text; the encoding is not guessed.
 - The type is decided by the extension alone, not by the contents.
 
-### Chunking
+### Chunking (done)
 
-In progress.
+- Sections are split into chunks of at most `CHUNK_SIZE` characters, cutting at the largest
+  boundary that works: between paragraphs while they fit, then between sentences, then between
+  words. A paragraph that fits into one chunk is never split.
+- A single "word" longer than a chunk (a long URL, an encoded key) is cut into pieces instead of
+  rejecting the whole document.
+- Every chunk is an exact slice of the source text, line breaks included, so a quote from a chunk
+  is always a quote from the document.
+- **Overlap** is made of whole sentences only: a chunk never starts in the middle of a sentence
+  just to repeat context. When a sentence is so long that it has to be cut into words, the
+  overlap is whole words of it, so the two halves stay connected.
+- Chunks never cross a section boundary (a heading or a PDF page), so every chunk keeps a true
+  heading path and page number. Chunks are numbered through the whole document.
+- Tested on the sample documents and fixtures with several sizes: no chunk is longer than
+  `CHUNK_SIZE` and no sentence is lost (checked against an independent sentence splitter).
+
+Known limitations:
+
+- Sentence boundaries are found with a simple rule. An abbreviation before a capital letter
+  (`Mr. Smith`) looks like a sentence end; the text is kept, but an overlap may start there.
+- Lists and tables without full stops that are longer than a chunk are split by words, not by
+  rows.
+- Sizes are measured in characters, not tokens.
 
 ## Project layout
 
@@ -199,6 +222,7 @@ src/rag_docs/
     markdown.py        Markdown → sections with heading paths
     text.py            plain text → one section; line handling shared with Markdown
     loaders.py         file name + bytes → Document: picks the parser, decodes UTF-8
+    chunking.py        Document → chunks of at most CHUNK_SIZE characters, with overlap
     errors.py          DocumentLoadError: a file that cannot be read
 tests/                 unit tests and small fixture files
 test_data/
