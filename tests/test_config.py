@@ -14,6 +14,12 @@ class SettingsWithoutEnvFile(Settings):
     model_config = SettingsConfigDict(env_file=None)
 
 
+@pytest.fixture(autouse=True)
+def llm_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LLM_API_KEY is required too; the tests that check it is required remove it."""
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+
+
 def test_database_url_is_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:secret@db:5432/rag")
 
@@ -46,7 +52,7 @@ def test_env_file_is_skipped_and_parent_options_are_kept() -> None:
 
 @pytest.fixture
 def database_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every Settings needs a DATABASE_URL; the chunking tests do not care about its value."""
+    """Every Settings needs a DATABASE_URL; most tests do not care about its value."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:secret@db:5432/rag")
 
 
@@ -89,4 +95,93 @@ def test_invalid_chunking_fails(
     monkeypatch.setenv("CHUNK_OVERLAP", overlap)
 
     with pytest.raises(ValidationError, match=message):
+        SettingsWithoutEnvFile()
+
+
+@pytest.mark.usefixtures("database_url")
+def test_missing_llm_api_key_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_API_KEY")
+
+    with pytest.raises(ValidationError, match="llm_api_key"):
+        SettingsWithoutEnvFile()
+
+
+@pytest.mark.usefixtures("database_url")
+def test_empty_llm_api_key_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "")
+
+    with pytest.raises(ValidationError, match="llm_api_key"):
+        SettingsWithoutEnvFile()
+
+
+@pytest.mark.usefixtures("database_url")
+def test_llm_api_key_is_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "sk-very-secret")
+
+    settings = SettingsWithoutEnvFile()
+
+    assert "sk-very-secret" not in repr(settings)
+    assert "sk-very-secret" not in str(settings.llm_api_key)
+    assert settings.llm_api_key.get_secret_value() == "sk-very-secret"
+
+
+_PROVIDER_VARIABLES = [
+    "LLM_BASE_URL",
+    "LLM_TIMEOUT",
+    "LLM_MAX_RETRIES",
+    "EMBEDDING_MODEL",
+    "EMBEDDING_DIMENSIONS",
+    "EMBEDDING_BATCH_SIZE",
+    "MAX_UPLOAD_SIZE",
+]
+
+
+@pytest.mark.usefixtures("database_url")
+def test_provider_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _PROVIDER_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    settings = SettingsWithoutEnvFile()
+
+    assert str(settings.llm_base_url) == "https://api.deepinfra.com/v1/openai"
+    assert (settings.llm_timeout, settings.llm_max_retries) == (60.0, 2)
+    assert settings.embedding_model == "BAAI/bge-m3"
+    assert (settings.embedding_dimensions, settings.embedding_batch_size) == (1024, 32)
+    assert settings.max_upload_size == 10 * 1024 * 1024
+
+
+@pytest.mark.usefixtures("database_url")
+def test_provider_is_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A local Ollama server instead of DeepInfra: only the environment changes.
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("EMBEDDING_MODEL", "nomic-embed-text")
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "768")
+    monkeypatch.setenv("EMBEDDING_BATCH_SIZE", "8")
+
+    settings = SettingsWithoutEnvFile()
+
+    assert str(settings.llm_base_url) == "http://localhost:11434/v1"
+    assert settings.embedding_model == "nomic-embed-text"
+    assert (settings.embedding_dimensions, settings.embedding_batch_size) == (768, 8)
+
+
+@pytest.mark.usefixtures("database_url")
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("LLM_BASE_URL", "not a url"),
+        ("LLM_TIMEOUT", "0"),
+        ("LLM_MAX_RETRIES", "-1"),
+        ("EMBEDDING_MODEL", ""),
+        ("EMBEDDING_DIMENSIONS", "0"),
+        ("EMBEDDING_BATCH_SIZE", "0"),
+        ("MAX_UPLOAD_SIZE", "0"),
+    ],
+)
+def test_invalid_provider_settings_fail(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError, match=name.lower()):
         SettingsWithoutEnvFile()
