@@ -1,0 +1,96 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 438 >>
+stream
+BT
+/F1 11 Tf
+15 TL
+72 770 Td
+(Security Training Summary) Tj T*
+() Tj T*
+(Acme Software \(a fictional company used for this demo\) requires every new employee to) Tj T*
+(complete the security training during the first month. The training takes about two) Tj T*
+(hours and ends with a short quiz.) Tj T*
+() Tj T*
+(The passing score for the quiz is 80 percent. Employees who do not pass can retake) Tj T*
+(the quiz after one week.) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 495 >>
+stream
+BT
+/F1 11 Tf
+15 TL
+72 770 Td
+(Phishing emails often create a false sense of urgency. Never enter your password on a) Tj T*
+(page that you opened from a link in an email. Forward suspicious emails to) Tj T*
+(security@acme.example and delete them afterwards.) Tj T*
+() Tj T*
+(The security team runs a phishing simulation every quarter. Clicking a simulated) Tj T*
+(phishing link has no consequences, but the employee is asked to repeat the phishing) Tj T*
+(module of the training within) Tj T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 276 >>
+stream
+BT
+/F1 11 Tf
+15 TL
+72 770 Td
+(two weeks. Results of the simulations are shared only as team totals, never per) Tj T*
+(person.) Tj T*
+() Tj T*
+(All employees repeat a shorter refresher training once a year, in September. The) Tj T*
+(refresher takes about 30 minutes.) Tj T*
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 0 >>
+stream
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000134 00000 n 
+0000000231 00000 n 
+0000000357 00000 n 
+0000000845 00000 n 
+0000000971 00000 n 
+0000001516 00000 n 
+0000001642 00000 n 
+0000001968 00000 n 
+0000002096 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+2145
+%%EOF

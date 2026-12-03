@@ -1,0 +1,19 @@
+{"question": "How many vacation days do full-time employees get per year?", "expected_source": "employee-handbook.md"}
+{"question": "Until when can I use vacation days carried over from last year?", "expected_source": "employee-handbook.md"}
+{"question": "How many days per week can I work from home?", "expected_source": "employee-handbook.md"}
+{"question": "Can I work from another country, and for how long?", "expected_source": "employee-handbook.md"}
+{"question": "Do I need a doctor's note if I'm sick for two days?", "expected_source": "employee-handbook.md"}
+{"question": "Who has to approve an expense of 500 EUR?", "expected_source": "expense-policy.md"}
+{"question": "What is the hotel limit per night in Vienna?", "expected_source": "expense-policy.md"}
+{"question": "What is the deadline for submitting an expense claim?", "expected_source": "expense-policy.md"}
+{"question": "When is a taxi ride reimbursed?", "expected_source": "expense-policy.md"}
+{"question": "How quickly must a lost laptop be reported?", "expected_source": "it-security-policy.md"}
+{"question": "Which systems require multi-factor authentication?", "expected_source": "it-security-policy.md"}
+{"question": "Can I paste customer data into a public AI chatbot?", "expected_source": "it-security-policy.md"}
+{"question": "What is the minimum password length?", "expected_source": "it-security-policy.md"}
+{"question": "How long is the probation period?", "expected_source": "onboarding-guide.md"}
+{"question": "What does the onboarding buddy do?", "expected_source": "onboarding-guide.md"}
+{"question": "What time does the first day start?", "expected_source": "onboarding-guide.md"}
+{"question": "What is the company's parental leave policy?", "expected_source": null}
+{"question": "Who won the football world cup in 2022?", "expected_source": null}
+{"question": "How do I configure the office printer?", "expected_source": null}
