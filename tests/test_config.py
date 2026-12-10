@@ -191,20 +191,24 @@ def test_invalid_provider_settings_fail(
 def test_search_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SEARCH_TOP_K", raising=False)
     monkeypatch.delenv("SEARCH_CANDIDATES", raising=False)
+    monkeypatch.delenv("RRF_K", raising=False)
 
     settings = SettingsWithoutEnvFile()
 
     assert (settings.search_top_k, settings.search_candidates) == (5, 20)
+    assert settings.rrf_k == 60
 
 
 @pytest.mark.usefixtures("database_url")
 def test_search_is_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SEARCH_TOP_K", "8")
     monkeypatch.setenv("SEARCH_CANDIDATES", "8")
+    monkeypatch.setenv("RRF_K", "0")
 
     settings = SettingsWithoutEnvFile()
 
     assert (settings.search_top_k, settings.search_candidates) == (8, 8)
+    assert settings.rrf_k == 0
 
 
 @pytest.mark.usefixtures("database_url")
@@ -224,4 +228,13 @@ def test_invalid_search_settings_fail(
     monkeypatch.setenv("SEARCH_CANDIDATES", candidates)
 
     with pytest.raises(ValidationError, match=message):
+        SettingsWithoutEnvFile()
+
+
+@pytest.mark.usefixtures("database_url")
+@pytest.mark.parametrize("value", ["-1", "sixty"])
+def test_invalid_rrf_k_fails(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("RRF_K", value)
+
+    with pytest.raises(ValidationError, match="rrf_k"):
         SettingsWithoutEnvFile()

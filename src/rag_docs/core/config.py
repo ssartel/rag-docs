@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     # one HNSW index scan returns at most 1000 rows (see storage/search.py).
     search_top_k: int = Field(default=5, gt=0)
     search_candidates: int = Field(default=20, gt=0, le=1000)
+    # Reciprocal Rank Fusion: a chunk at rank r of a list gets 1 / (rrf_k + r) from it.
+    # 60 is the value of the original RRF paper (Cormack et al., 2009).
+    rrf_k: int = Field(default=60, ge=0)
 
     @model_validator(mode="after")
     def _overlap_is_smaller_than_chunk_size(self) -> Self:
