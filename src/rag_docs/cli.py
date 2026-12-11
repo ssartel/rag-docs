@@ -1,8 +1,8 @@
-"""Command line: `rag-docs migrate` and `rag-docs ingest FOLDER`.
+"""Command line: `rag-docs migrate`, `rag-docs ingest FOLDER` and `rag-docs search QUESTION`.
 
 Ingesting a folder works on the database directly, through the same ingest_document as the
 API, so both give the same result for the same file: an upload after a folder ingest is
-"unchanged", and the other way round.
+"unchanged", and the other way round. Searching uses the same retrieve as POST /search.
 """
 
 import argparse
@@ -19,7 +19,10 @@ from rag_docs.embeddings import Embedder, EmbeddingError, OpenAIEmbedder
 from rag_docs.ingestion.errors import DocumentLoadError
 from rag_docs.ingestion.loaders import SUPPORTED_EXTENSIONS
 from rag_docs.ingestion.pipeline import IngestResult, ingest_document
+from rag_docs.search.retriever import MethodResult, Retrieved, SearchMode, retrieve
 from rag_docs.storage.schema import check_embedding_dimensions, migrate
+
+_PREVIEW_LENGTH = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +82,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="process files even if they are unchanged (after a change in the parsing code)",
     )
+    search = commands.add_parser("search", help="show the chunks found for a question")
+    search.add_argument("question")
+    search.add_argument(
+        "--mode", choices=[mode.value for mode in SearchMode], default=SearchMode.HYBRID.value
+    )
+    search.add_argument("--top-k", type=_positive_int, default=None, help="default: SEARCH_TOP_K")
+    search.add_argument(
+        "--debug", action="store_true", help="show the rank and score of each search method"
+    )
     args = parser.parse_args(argv)
+    if args.command == "search" and not args.question.strip():
+        parser.error("the question is empty")
 
     settings = get_settings()
     with psycopg.connect(str(settings.database_url), autocommit=True) as conn:
@@ -89,6 +103,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "migrate":
             return 0
         check_embedding_dimensions(conn, settings.embedding_dimensions)
+        if args.command == "search":
+            return _search(
+                conn,
+                settings,
+                args.question,
+                mode=SearchMode(args.mode),
+                top_k=args.top_k,
+                debug=args.debug,
+            )
         return _ingest(conn, settings, args.folder, force=args.force)
 
 
@@ -120,6 +143,69 @@ def _ingest(conn: Connection, settings: Settings, folder: Path, *, force: bool) 
         print(f"stopped: {error}", file=sys.stderr)
         return 1
     return 1 if failed else 0
+
+
+def _search(
+    conn: Connection,
+    settings: Settings,
+    question: str,
+    *,
+    mode: SearchMode,
+    top_k: int | None,
+    debug: bool,
+) -> int:
+    try:
+        results = retrieve(
+            conn,
+            OpenAIEmbedder.from_settings(settings),
+            question,
+            mode=mode,
+            top_k=settings.search_top_k if top_k is None else top_k,
+            candidates=settings.search_candidates,
+            rrf_k=settings.rrf_k,
+        )
+    except EmbeddingError as error:
+        print(f"stopped: {error}", file=sys.stderr)
+        return 1
+    if not results:
+        print("nothing found")
+    else:
+        print(format_results(results, debug=debug))
+    return 0
+
+
+def format_results(results: Sequence[Retrieved], *, debug: bool) -> str:
+    """One block per result: rank, score, document and headings, then the start of the text.
+
+    With debug, a third line shows each search method's rank and score, "-" where the method
+    was not used or did not find the chunk.
+    """
+    blocks = []
+    for rank, result in enumerate(results, start=1):
+        hit = result.hit
+        source = " > ".join((hit.source_name, *hit.heading_path))
+        if hit.page is not None:
+            source += f" (page {hit.page})"
+        text = " ".join(hit.text.split())
+        if len(text) > _PREVIEW_LENGTH:
+            text = text[: _PREVIEW_LENGTH - 3] + "..."
+        lines = [f"{rank:>2}  {result.score:.4f}  {source}", f"    {text}"]
+        if debug:
+            lines.append(f"    vector: {_method(result.vector)}   text: {_method(result.text)}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _method(result: MethodResult | None) -> str:
+    return "-" if result is None else f"#{result.rank} {result.score:.4f}"
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        msg = f"must be at least 1, got {number}"
+        raise argparse.ArgumentTypeError(msg)
+    return number
 
 
 if __name__ == "__main__":
