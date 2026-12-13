@@ -1,8 +1,9 @@
-"""Command line: `rag-docs migrate`, `rag-docs ingest FOLDER` and `rag-docs search QUESTION`.
+"""Command line: `rag-docs migrate`, `ingest FOLDER`, `search QUESTION` and `eval QUESTIONS`.
 
 Ingesting a folder works on the database directly, through the same ingest_document as the
 API, so both give the same result for the same file: an upload after a folder ingest is
-"unchanged", and the other way round. Searching uses the same retrieve as POST /search.
+"unchanged", and the other way round. Searching uses the same retrieve as POST /search, and
+the evaluation runs it on a file of questions with known answers.
 """
 
 import argparse
@@ -19,7 +20,15 @@ from rag_docs.embeddings import Embedder, EmbeddingError, OpenAIEmbedder
 from rag_docs.ingestion.errors import DocumentLoadError
 from rag_docs.ingestion.loaders import SUPPORTED_EXTENSIONS
 from rag_docs.ingestion.pipeline import IngestResult, ingest_document
+from rag_docs.search.evaluation import (
+    EvalQuestion,
+    evaluate,
+    format_report,
+    load_questions,
+    missing_sources,
+)
 from rag_docs.search.retriever import MethodResult, Retrieved, SearchMode, retrieve
+from rag_docs.storage.documents import list_documents
 from rag_docs.storage.schema import check_embedding_dimensions, migrate
 
 _PREVIEW_LENGTH = 100
@@ -91,9 +100,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     search.add_argument(
         "--debug", action="store_true", help="show the rank and score of each search method"
     )
+    evaluation = commands.add_parser(
+        "eval", help="measure hit@1, hit@k and MRR on a JSONL file of questions"
+    )
+    evaluation.add_argument("questions", type=Path)
+    evaluation.add_argument(
+        "--top-k", type=_positive_int, default=None, help="k of hit@k; default: SEARCH_TOP_K"
+    )
+    evaluation.add_argument(
+        "--mode",
+        dest="modes",
+        action="append",
+        choices=[mode.value for mode in SearchMode],
+        help="evaluate only this mode; repeat for several (default: all three)",
+    )
     args = parser.parse_args(argv)
     if args.command == "search" and not args.question.strip():
         parser.error("the question is empty")
+    questions: list[EvalQuestion] = []
+    if args.command == "eval":
+        try:
+            questions = load_questions(args.questions)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if not any(question.answerable for question in questions):
+            parser.error(f"{args.questions} has no question with an expected_source")
 
     settings = get_settings()
     with psycopg.connect(str(settings.database_url), autocommit=True) as conn:
@@ -103,6 +134,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "migrate":
             return 0
         check_embedding_dimensions(conn, settings.embedding_dimensions)
+        if args.command == "eval":
+            modes = [SearchMode(mode) for mode in dict.fromkeys(args.modes or SearchMode)]
+            return _evaluate(conn, settings, questions, modes=modes, top_k=args.top_k)
         if args.command == "search":
             return _search(
                 conn,
@@ -171,6 +205,39 @@ def _search(
         print("nothing found")
     else:
         print(format_results(results, debug=debug))
+    return 0
+
+
+def _evaluate(
+    conn: Connection,
+    settings: Settings,
+    questions: list[EvalQuestion],
+    *,
+    modes: list[SearchMode],
+    top_k: int | None,
+) -> int:
+    stored = [document.source_name for document in list_documents(conn)]
+    missing = missing_sources(questions, stored)
+    if missing:
+        print(
+            f"not in the database: {', '.join(missing)}; ingest the documents first",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        reports = evaluate(
+            conn,
+            OpenAIEmbedder.from_settings(settings),
+            questions,
+            modes=modes,
+            top_k=settings.search_top_k if top_k is None else top_k,
+            candidates=settings.search_candidates,
+            rrf_k=settings.rrf_k,
+        )
+    except EmbeddingError as error:
+        print(f"stopped: {error}", file=sys.stderr)
+        return 1
+    print(format_report(reports))
     return 0
 
 
