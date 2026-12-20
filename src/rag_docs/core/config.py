@@ -47,11 +47,28 @@ class Settings(BaseSettings):
     # Largest file POST /documents accepts, in bytes.
     max_upload_size: int = Field(default=10 * 1024 * 1024, gt=0)
 
+    # Search: how many chunks a search returns, and how many chunks each search method
+    # collects before the lists are merged (hybrid search). The upper limit is pgvector's:
+    # one HNSW index scan returns at most 1000 rows (see storage/search.py).
+    search_top_k: int = Field(default=5, gt=0)
+    search_candidates: int = Field(default=20, gt=0, le=1000)
+    # Reciprocal Rank Fusion: a chunk at rank r of a list gets 1 / (rrf_k + r) from it.
+    # 60 is the value of the original RRF paper (Cormack et al., 2009).
+    rrf_k: int = Field(default=60, ge=0)
+
     @model_validator(mode="after")
     def _overlap_is_smaller_than_chunk_size(self) -> Self:
         # A configuration error: it fails when the settings are created, not mid-upload.
         if self.chunk_overlap >= self.chunk_size:
             msg = "chunk_overlap must be less than chunk_size"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _candidates_cover_top_k(self) -> Self:
+        # Merging lists of 20 chunks cannot give the 50 best ones.
+        if self.search_candidates < self.search_top_k:
+            msg = "search_candidates must be at least search_top_k"
             raise ValueError(msg)
         return self
 

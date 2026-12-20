@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -7,6 +8,7 @@ import pytest
 
 from rag_docs import cli
 from rag_docs.core.config import get_settings
+from rag_docs.embeddings import EmbeddingError
 from rag_docs.ingestion.pipeline import IngestStatus
 
 if TYPE_CHECKING:
@@ -76,3 +78,175 @@ def test_migrate_command(capsys: pytest.CaptureFixture[str]) -> None:
 def test_ingest_command_needs_a_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["ingest", str(tmp_path / "missing")]) == 2
     assert "not a folder" in capsys.readouterr().err
+
+
+@pytest.fixture
+def searchable(
+    conn: psycopg.Connection,
+    embedder: FakeEmbedder,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> FakeEmbedder:
+    """The folder ingested, and the command's provider replaced by the fake embedder."""
+    list(cli.ingest_folder(conn, embedder, folder, chunk_size=1000, chunk_overlap=0))
+    embedder.calls.clear()
+    monkeypatch.setattr(cli.OpenAIEmbedder, "from_settings", lambda settings: embedder)
+    return embedder
+
+
+@pytest.mark.usefixtures("environment")
+def test_search_command_in_text_mode(
+    searchable: FakeEmbedder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["search", "vacation", "--mode", "text", "--debug"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(" 1  ")
+    assert lines[0].endswith("b-handbook.md > Handbook")
+    assert lines[1] == "    Vacation is 25 days."
+    assert lines[2].startswith("    vector: -   text: #1 ")
+    assert searchable.calls == []
+
+
+@pytest.mark.usefixtures("environment")
+def test_search_command_in_hybrid_mode(
+    searchable: FakeEmbedder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["search", "vacation days", "--top-k", "1"]) == 0
+
+    output = capsys.readouterr().out
+    assert output.count("\n\n") == 0  # one result
+    assert "Vacation is 25 days." in output
+    assert searchable.calls == [["vacation days"]]
+
+
+@pytest.mark.usefixtures("environment")
+def test_search_command_finds_nothing(
+    searchable: FakeEmbedder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["search", "football", "--mode", "text"]) == 0
+    assert capsys.readouterr().out == "nothing found\n"
+
+
+@pytest.mark.usefixtures("environment")
+def test_search_command_reports_a_provider_failure(
+    searchable: FakeEmbedder,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(texts: object) -> None:
+        raise EmbeddingError("the embeddings request failed: 401 invalid key")
+
+    monkeypatch.setattr(searchable, "embed", fail)
+
+    assert cli.main(["search", "vacation"]) == 1
+    assert "stopped: the embeddings request failed: 401" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("environment")
+@pytest.mark.parametrize(
+    "arguments",
+    [["search", "  "], ["search", "x", "--top-k", "0"], ["search", "x", "--mode", "fuzzy"]],
+    ids=["empty-question", "top-k-0", "bad-mode"],
+)
+def test_search_command_rejects_wrong_arguments(arguments: list[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(arguments)
+
+    assert exit_info.value.code == 2
+
+
+def questions_file(folder: Path, *records: dict) -> Path:
+    path = folder / "questions.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    return path
+
+
+@pytest.mark.usefixtures("environment")
+def test_eval_command_prints_the_report(
+    searchable: FakeEmbedder, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = questions_file(
+        tmp_path,
+        {"question": "How long is the vacation?", "expected_source": "b-handbook.md"},
+        {"question": "Who won the cup?", "expected_source": None},
+    )
+
+    assert cli.main(["eval", str(path), "--top-k", "2"]) == 0
+
+    output = capsys.readouterr().out
+    assert output.startswith(
+        "Retrieval evaluation, k = 2. Questions with an answer: 1, without: 1."
+    )
+    for mode in ("vector", "text", "hybrid"):
+        assert f"| {mode} | " in output
+    assert "| 1 | How long is the vacation? | b-handbook.md |" in output
+    assert "| 2 | Who won the cup? | no |" in output
+    assert sorted(searchable.embedded_texts) == ["How long is the vacation?", "Who won the cup?"]
+
+
+@pytest.mark.usefixtures("environment")
+def test_eval_command_runs_the_chosen_modes(
+    searchable: FakeEmbedder, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = questions_file(tmp_path, {"question": "Vacation?", "expected_source": "b-handbook.md"})
+
+    assert cli.main(["eval", str(path), "--mode", "text", "--mode", "text"]) == 0
+
+    output = capsys.readouterr().out
+    assert output.count("| text | 1.000 (1/1) | 1.000 (1/1) | 1.000 |") == 1
+    assert "| vector |" not in output
+    assert "| # | Question | Expected | text |" in output
+    assert searchable.calls == []
+
+
+@pytest.mark.usefixtures("environment")
+def test_eval_command_needs_the_expected_documents(
+    searchable: FakeEmbedder, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = questions_file(tmp_path, {"question": "Vacation?", "expected_source": "absent.md"})
+
+    assert cli.main(["eval", str(path)]) == 1
+
+    assert "not in the database: absent.md" in capsys.readouterr().err
+    assert searchable.calls == []
+
+
+@pytest.mark.usefixtures("environment")
+def test_eval_command_reports_a_provider_failure(
+    searchable: FakeEmbedder,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(texts: object) -> None:
+        raise EmbeddingError("the embeddings request failed: 401 invalid key")
+
+    monkeypatch.setattr(searchable, "embed", fail)
+    path = questions_file(tmp_path, {"question": "Vacation?", "expected_source": "b-handbook.md"})
+
+    assert cli.main(["eval", str(path)]) == 1
+    assert "stopped: the embeddings request failed: 401" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "No such file"),
+        ("{not json\n", "line 1: not JSON"),
+        ('{"question": "Q?", "expected_source": null}\n', "has no question with an expected"),
+    ],
+    ids=["missing-file", "bad-line", "nothing-to-measure"],
+)
+def test_eval_command_rejects_a_bad_question_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None, message: str
+) -> None:
+    path = tmp_path / "questions.jsonl"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["eval", str(path)])
+
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err

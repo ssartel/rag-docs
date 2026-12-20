@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from psycopg import OperationalError
 from psycopg_pool import ConnectionPool
 
-from rag_docs.api import documents
+from rag_docs.api import documents, search
 from rag_docs.core.config import get_settings
 from rag_docs.embeddings import EmbeddingError, OpenAIEmbedder
 from rag_docs.storage.schema import check_embedding_dimensions, migrate
@@ -52,6 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="rag-docs", lifespan=lifespan)
 app.include_router(documents.router)
+app.include_router(search.router)
 
 
 @app.exception_handler(OperationalError)
