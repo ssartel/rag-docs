@@ -8,6 +8,7 @@ from psycopg import OperationalError
 from psycopg_pool import ConnectionPool
 
 from rag_docs.api import documents, search
+from rag_docs.chat import ChatError, OpenAIChatModel
 from rag_docs.core.config import get_settings
 from rag_docs.embeddings import EmbeddingError, OpenAIEmbedder
 from rag_docs.storage.schema import check_embedding_dimensions, migrate
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             check_embedding_dimensions(conn, settings.embedding_dimensions)
         app.state.pool = pool
         app.state.embedder = OpenAIEmbedder.from_settings(settings)
+        app.state.chat_model = OpenAIChatModel.from_settings(settings)
         yield
     finally:
         pool.close()
@@ -71,6 +73,17 @@ def embeddings_failed(request: Request, error: EmbeddingError) -> JSONResponse:
     logger.error("Embeddings failed on %s %s: %s", request.method, request.url.path, error)
     return JSONResponse(
         {"detail": "the embeddings provider failed, try again later"},
+        status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(ChatError)
+def chat_failed(request: Request, error: ChatError) -> JSONResponse:
+    # As for the embeddings: the details name the provider and the model, so only the logs
+    # get them.
+    logger.error("Chat model failed on %s %s: %s", request.method, request.url.path, error)
+    return JSONResponse(
+        {"detail": "the chat model provider failed, try again later"},
         status_code=status.HTTP_502_BAD_GATEWAY,
     )
 
