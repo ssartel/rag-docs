@@ -93,6 +93,10 @@ class Answer:
     def answerable(self) -> bool:
         return self.outcome in {Outcome.ANSWERED, Outcome.UNVERIFIED}
 
+    @property
+    def verified(self) -> tuple[CheckedCitation, ...]:
+        return tuple(citation for citation in self.citations if citation.verified)
+
 
 @dataclass(frozen=True, slots=True)
 class _Review:

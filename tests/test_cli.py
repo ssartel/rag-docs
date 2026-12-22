@@ -330,6 +330,92 @@ def test_eval_command_reports_a_provider_failure(
     assert "stopped: the embeddings request failed: 401" in capsys.readouterr().err
 
 
+VACATION = {"question": "How long is the vacation?", "expected_source": "b-handbook.md"}
+CUP = {"question": "Who won the cup?", "expected_source": None}
+
+
+def test_eval_answers_command_prints_the_report_and_the_progress(
+    answering: FakeChatModel,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CHAT_MODEL", "test-model")
+    monkeypatch.setenv("CHAT_JSON_MODE", "false")
+    get_settings.cache_clear()
+    # The second question should be refused, but the model answers it.
+    answering.replies = [VACATION_REPLY, VACATION_REPLY]
+    path = questions_file(tmp_path, VACATION, CUP)
+
+    assert cli.main(["eval", str(path), "--answers", "--top-k", "1"]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out.startswith(
+        "Answer evaluation: test-model, k = 1, threshold -1.0, temperature 0.0, JSON mode off.\n"
+    )
+    assert "| Answered with a verified citation from the expected document | 1/1 |" in captured.out
+    assert "| Refused when the documents have no answer | 0/1 |" in captured.out
+    progress = captured.err.splitlines()
+    assert progress[0].startswith("1/2  ok  answered  ")
+    assert progress[1].startswith("2/2  NOT OK  ")
+    assert answering.calls[0][1].content.count("<source id=") == 1  # --top-k
+
+
+def test_eval_answers_command_works_without_answerable_questions(
+    answering: FakeChatModel, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answering.replies = ['{"answerable": false, "answer": "Not in the documents."}']
+    path = questions_file(tmp_path, CUP)
+
+    assert cli.main(["eval", str(path), "--answers"]) == 0
+    assert "| Refused when the documents have no answer | 1/1 |" in capsys.readouterr().out
+
+
+def test_eval_answers_command_stops_when_the_provider_fails(
+    answering: FakeChatModel, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answering.replies = [VACATION_REPLY, ChatError("the chat request failed: 401 invalid key")]
+    path = questions_file(tmp_path, VACATION, CUP)
+
+    assert cli.main(["eval", str(path), "--answers"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""  # no half of a report
+    assert "stopped at question 2: the chat request failed: 401" in captured.err
+
+
+def test_eval_answers_command_needs_the_expected_documents(
+    answering: FakeChatModel, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = questions_file(tmp_path, {"question": "Vacation?", "expected_source": "absent.md"})
+
+    assert cli.main(["eval", str(path), "--answers"]) == 1
+    assert "not in the database: absent.md" in capsys.readouterr().err
+    assert answering.calls == []
+
+
+@pytest.mark.parametrize(
+    ("records", "arguments", "message"),
+    [
+        ([VACATION], ["--mode", "text"], "--mode does not go with --answers"),
+        ([], [], "has no questions"),
+    ],
+    ids=["mode", "empty-file"],
+)
+def test_eval_answers_command_rejects_wrong_arguments(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    records: list[dict],
+    arguments: list[str],
+    message: str,
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["eval", str(questions_file(tmp_path, *records)), "--answers", *arguments])
+
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [

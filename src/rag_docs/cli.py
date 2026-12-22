@@ -4,13 +4,13 @@
 Ingesting a folder works on the database directly, through the same ingest_document as the
 API, so both give the same result for the same file: an upload after a folder ingest is
 "unchanged", and the other way round. Searching uses the same retrieve as POST /search and
-asking the same answer_question as POST /ask. The evaluation runs the search on a file of
-questions with known answers.
+asking the same answer_question as POST /ask. The evaluation runs the search, or with
+--answers the whole way to the answer, on a file of questions with known answers.
 """
 
 import argparse
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -18,6 +18,7 @@ from pathlib import Path
 import psycopg
 from psycopg import Connection
 
+from rag_docs.answering.evaluation import AnswerResult, evaluate_answers, format_answer_report
 from rag_docs.answering.service import Answer, Outcome, answer_question
 from rag_docs.chat import ChatError, OpenAIChatModel
 from rag_docs.core.config import Settings, get_settings
@@ -115,18 +116,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="chunks the model gets as sources; default: SEARCH_TOP_K",
     )
     evaluation = commands.add_parser(
-        "eval", help="measure hit@1, hit@k and MRR on a JSONL file of questions"
+        "eval", help="measure the search (or, with --answers, the answers) on a JSONL file"
     )
     evaluation.add_argument("questions", type=Path)
     evaluation.add_argument(
-        "--top-k", type=_positive_int, default=None, help="k of hit@k; default: SEARCH_TOP_K"
+        "--top-k",
+        type=_positive_int,
+        default=None,
+        help="chunks per question; default: SEARCH_TOP_K",
+    )
+    evaluation.add_argument(
+        "--answers",
+        action="store_true",
+        help="ask the chat model every question and check the answers (paid requests)",
     )
     evaluation.add_argument(
         "--mode",
         dest="modes",
         action="append",
         choices=[mode.value for mode in SearchMode],
-        help="evaluate only this mode; repeat for several (default: all three)",
+        help="evaluate only this search mode; repeat for several (default: all three)",
     )
     args = parser.parse_args(argv)
     if args.command in {"search", "ask"} and not args.question.strip():
@@ -137,7 +146,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             questions = load_questions(args.questions)
         except (OSError, ValueError) as error:
             parser.error(str(error))
-        if not any(question.answerable for question in questions):
+        if args.answers and args.modes:
+            parser.error("--mode does not go with --answers: answers always use hybrid search")
+        if not questions:
+            parser.error(f"{args.questions} has no questions")
+        # The search metrics need a known document; refusals can be checked without any.
+        if not args.answers and not any(question.answerable for question in questions):
             parser.error(f"{args.questions} has no question with an expected_source")
 
     settings = get_settings()
@@ -148,6 +162,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "migrate":
             return 0
         check_embedding_dimensions(conn, settings.embedding_dimensions)
+        if args.command == "eval" and args.answers:
+            return _evaluate_answers(conn, settings, questions, top_k=args.top_k)
         if args.command == "eval":
             modes = [SearchMode(mode) for mode in dict.fromkeys(args.modes or SearchMode)]
             return _evaluate(conn, settings, questions, modes=modes, top_k=args.top_k)
@@ -226,6 +242,19 @@ def _search(
 
 def _ask(conn: Connection, settings: Settings, question: str, *, top_k: int | None) -> int:
     """Print the answer. A refusal is an answer too (code 0); an unreadable reply is not."""
+    try:
+        answer = _bind_ask(conn, settings, top_k=top_k)(question)
+    except (EmbeddingError, ChatError) as error:
+        print(f"stopped: {error}", file=sys.stderr)
+        return 1
+    print(format_answer(answer))
+    return 1 if answer.outcome is Outcome.FAILED else 0
+
+
+def _bind_ask(
+    conn: Connection, settings: Settings, *, top_k: int | None
+) -> Callable[[str], Answer]:
+    """answer_question with the providers and settings of POST /ask: only the question is left."""
     search = partial(
         retrieve,
         conn,
@@ -235,18 +264,12 @@ def _ask(conn: Connection, settings: Settings, question: str, *, top_k: int | No
         candidates=settings.search_candidates,
         rrf_k=settings.rrf_k,
     )
-    try:
-        answer = answer_question(
-            question,
-            search=search,
-            chat_model=OpenAIChatModel.from_settings(settings),
-            min_similarity=settings.answer_min_similarity,
-        )
-    except (EmbeddingError, ChatError) as error:
-        print(f"stopped: {error}", file=sys.stderr)
-        return 1
-    print(format_answer(answer))
-    return 1 if answer.outcome is Outcome.FAILED else 0
+    return partial(
+        answer_question,
+        search=search,
+        chat_model=OpenAIChatModel.from_settings(settings),
+        min_similarity=settings.answer_min_similarity,
+    )
 
 
 def _evaluate(
@@ -257,13 +280,7 @@ def _evaluate(
     modes: list[SearchMode],
     top_k: int | None,
 ) -> int:
-    stored = [document.source_name for document in list_documents(conn)]
-    missing = missing_sources(questions, stored)
-    if missing:
-        print(
-            f"not in the database: {', '.join(missing)}; ingest the documents first",
-            file=sys.stderr,
-        )
+    if not _documents_are_stored(conn, questions):
         return 1
     try:
         reports = evaluate(
@@ -280,6 +297,46 @@ def _evaluate(
         return 1
     print(format_report(reports))
     return 0
+
+
+def _evaluate_answers(
+    conn: Connection, settings: Settings, questions: list[EvalQuestion], *, top_k: int | None
+) -> int:
+    """Print the report to stdout and the progress to stderr: `> report.md` keeps the report."""
+    if not _documents_are_stored(conn, questions):
+        return 1
+    results: list[AnswerResult] = []
+    try:
+        for result in evaluate_answers(questions, ask=_bind_ask(conn, settings, top_k=top_k)):
+            results.append(result)
+            print(
+                f"{len(results)}/{len(questions)}  {'ok' if result.problem is None else 'NOT OK'}"
+                f"  {result.answer.outcome}  {result.answer.elapsed_ms} ms",
+                file=sys.stderr,
+            )
+    except (EmbeddingError, ChatError) as error:
+        print(f"stopped at question {len(results) + 1}: {error}", file=sys.stderr)
+        return 1
+    run = (
+        f"{settings.chat_model}, k = {settings.search_top_k if top_k is None else top_k}, "
+        f"threshold {settings.answer_min_similarity}, temperature {settings.chat_temperature}, "
+        f"JSON mode {'on' if settings.chat_json_mode else 'off'}"
+    )
+    print(format_answer_report(results, run=run))
+    return 0
+
+
+def _documents_are_stored(conn: Connection, questions: Sequence[EvalQuestion]) -> bool:
+    """Whether the expected documents are ingested; says which are not. Otherwise every
+    question about them would count as a mistake of the search or the model."""
+    stored = [document.source_name for document in list_documents(conn)]
+    missing = missing_sources(questions, stored)
+    if missing:
+        print(
+            f"not in the database: {', '.join(missing)}; ingest the documents first",
+            file=sys.stderr,
+        )
+    return not missing
 
 
 def format_results(results: Sequence[Retrieved], *, debug: bool) -> str:
