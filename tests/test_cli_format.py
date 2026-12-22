@@ -1,6 +1,10 @@
-"""The output of `rag-docs search`: a pure function, no database."""
+"""The output of `rag-docs search` and `rag-docs ask`: pure functions, no database."""
 
-from rag_docs.cli import format_results
+from rag_docs.answering.citations import CheckedCitation
+from rag_docs.answering.prompt import Source
+from rag_docs.answering.service import Answer, Outcome
+from rag_docs.chat import Usage
+from rag_docs.cli import format_answer, format_results
 from rag_docs.search.retriever import MethodResult, Retrieved
 from rag_docs.storage.search import SearchHit
 
@@ -45,3 +49,56 @@ def test_debug_shows_each_method() -> None:
     assert first.splitlines()[2] == "    vector: #2 0.6123   text: #1 0.0129"
     assert second.splitlines()[0].startswith(" 2  ")
     assert second.splitlines()[2] == "    vector: #1 0.7000   text: -"
+
+
+def test_an_answer_with_citations_and_a_warning() -> None:
+    hotel = Source("S1", result("...").hit)
+    scan = Source("S3", result("...", heading_path=(), page=3).hit)
+    answer = Answer(
+        outcome=Outcome.ANSWERED,
+        text="120 EUR.",
+        citations=(
+            CheckedCitation(hotel, "Hotel costs\nup to 120 EUR", verified=True),
+            CheckedCitation(scan, "Hotels are free.", verified=False),
+        ),
+        sources=(hotel, scan),
+        warnings=("citation 2: the quote is not in S3 word for word",),
+        best_similarity=0.61549,
+        llm_calls=2,
+        usage=Usage(1800, 120),
+        elapsed_ms=2345,
+    )
+
+    assert format_answer(answer) == (
+        "120 EUR.\n"
+        "\n"
+        "[verified] S1  expenses.md > Policy > Hotel\n"
+        '    "Hotel costs up to 120 EUR"\n'
+        "\n"
+        "[NOT VERIFIED] S3  expenses.md (page 3)\n"
+        '    "Hotels are free."\n'
+        "\n"
+        "warning: citation 2: the quote is not in S3 word for word\n"
+        "\n"
+        "answered, LLM calls: 2, tokens: 1920, 2345 ms, best similarity: 0.615"
+    )
+
+
+def test_an_answer_with_unknown_numbers() -> None:
+    answer = Answer(
+        outcome=Outcome.REFUSED,
+        text="The documents do not say.",
+        citations=(),
+        sources=(),
+        warnings=(),
+        best_similarity=None,
+        llm_calls=1,
+        usage=None,
+        elapsed_ms=10,
+    )
+
+    assert format_answer(answer) == (
+        "The documents do not say.\n"
+        "\n"
+        "refused, LLM calls: 1, tokens: unknown, 10 ms, best similarity: -"
+    )

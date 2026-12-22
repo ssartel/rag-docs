@@ -1,4 +1,5 @@
-"""Shared fixtures: a fake embedder for every test, a real database for integration tests.
+"""Shared fixtures: a fake embedder and a fake chat model for every test, a real database for
+integration tests.
 
 Integration tests run against the database in TEST_DATABASE_URL (from the environment or
 .env) and are skipped when it is not set, so `uv run pytest` works without a database.
@@ -15,6 +16,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from rag_docs.chat import ChatError, ChatMessage, ChatReply, Usage
 from rag_docs.storage.schema import migrate
 
 
@@ -53,6 +55,47 @@ def embedder() -> FakeEmbedder:
 def make_embedder() -> Callable[..., FakeEmbedder]:
     """For tests that need another model name or dimension."""
     return FakeEmbedder
+
+
+class FakeChatModel:
+    """Scripted replies without network access: the test lists them, one per call, in order.
+
+    A scripted reply is a text, a whole ChatReply (to script a truncated one) or a ChatError
+    to raise. Every conversation sent is recorded, so a test sees what the model was asked,
+    and that it was not called at all. A text reply reports PROMPT_TOKENS and
+    COMPLETION_TOKENS, so the token totals of a test are easy to compute.
+    """
+
+    PROMPT_TOKENS = 100
+    COMPLETION_TOKENS = 20
+
+    def __init__(
+        self, replies: Sequence[str | ChatReply | ChatError] = (), model: str = "fake-chat-model"
+    ) -> None:
+        self.model = model
+        self.replies = list(replies)
+        self.calls: list[list[ChatMessage]] = []
+
+    def complete(self, messages: Sequence[ChatMessage]) -> ChatReply:
+        self.calls.append(list(messages))
+        if not self.replies:
+            pytest.fail(f"call {len(self.calls)} to the chat model, but no reply is scripted")
+        reply = self.replies.pop(0)
+        if isinstance(reply, ChatError):
+            raise reply
+        if isinstance(reply, ChatReply):
+            return reply
+        return ChatReply(
+            text=reply,
+            usage=Usage(self.PROMPT_TOKENS, self.COMPLETION_TOKENS),
+            truncated=False,
+        )
+
+
+@pytest.fixture
+def chat_model() -> FakeChatModel:
+    """A fake chat model without replies: script them with chat_model.replies = [...]."""
+    return FakeChatModel()
 
 
 class _TestEnvironment(BaseSettings):

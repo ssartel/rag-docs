@@ -238,3 +238,63 @@ def test_invalid_rrf_k_fails(monkeypatch: pytest.MonkeyPatch, value: str) -> Non
 
     with pytest.raises(ValidationError, match="rrf_k"):
         SettingsWithoutEnvFile()
+
+
+_ANSWER_VARIABLES = [
+    "CHAT_MODEL",
+    "CHAT_TEMPERATURE",
+    "CHAT_MAX_TOKENS",
+    "CHAT_JSON_MODE",
+    "ANSWER_MIN_SIMILARITY",
+]
+
+
+@pytest.mark.usefixtures("database_url")
+def test_answer_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _ANSWER_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    settings = SettingsWithoutEnvFile()
+
+    assert settings.chat_model == "deepseek-ai/DeepSeek-V4-Flash-0731"
+    assert (settings.chat_temperature, settings.chat_max_tokens) == (0.0, 1024)
+    assert settings.chat_json_mode is True
+    assert settings.answer_min_similarity == 0.45
+
+
+@pytest.mark.usefixtures("database_url")
+def test_answer_settings_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CHAT_MODEL", "llama3.2")
+    monkeypatch.setenv("CHAT_TEMPERATURE", "0.3")
+    monkeypatch.setenv("CHAT_MAX_TOKENS", "2000")
+    monkeypatch.setenv("CHAT_JSON_MODE", "false")
+    monkeypatch.setenv("ANSWER_MIN_SIMILARITY", "-1")
+
+    settings = SettingsWithoutEnvFile()
+
+    assert settings.chat_model == "llama3.2"
+    assert (settings.chat_temperature, settings.chat_max_tokens) == (0.3, 2000)
+    assert settings.chat_json_mode is False
+    assert settings.answer_min_similarity == -1
+
+
+@pytest.mark.usefixtures("database_url")
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CHAT_MODEL", ""),
+        ("CHAT_TEMPERATURE", "-0.1"),
+        ("CHAT_TEMPERATURE", "2.1"),
+        ("CHAT_MAX_TOKENS", "0"),
+        ("CHAT_JSON_MODE", "maybe"),
+        ("ANSWER_MIN_SIMILARITY", "1.1"),
+        ("ANSWER_MIN_SIMILARITY", "-1.1"),
+    ],
+)
+def test_invalid_answer_settings_fail(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError, match=name.lower()):
+        SettingsWithoutEnvFile()

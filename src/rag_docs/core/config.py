@@ -56,6 +56,21 @@ class Settings(BaseSettings):
     # 60 is the value of the original RRF paper (Cormack et al., 2009).
     rrf_k: int = Field(default=60, ge=0)
 
+    # Answers: the chat model at the same provider (LLM_BASE_URL, LLM_API_KEY) as the
+    # embeddings. Any instruct model of the provider's list works; this one is in DeepInfra's
+    # own examples for JSON replies.
+    chat_model: str = Field(default="deepseek-ai/DeepSeek-V4-Flash-0731", min_length=1)
+    # 0 picks the most likely words: quotes must be copied, not varied. OpenAI's range is 0-2.
+    chat_temperature: float = Field(default=0.0, ge=0, le=2)
+    # The longest reply in tokens: an answer with its quotes, as JSON.
+    chat_max_tokens: int = Field(default=1024, gt=0)
+    # Ask the provider for a reply that is valid JSON (response_format "json_object"). Off for
+    # a model or server that rejects the parameter: the reply is then parsed from plain text.
+    chat_json_mode: bool = True
+    # Refuse without calling the chat model when no found chunk has at least this cosine
+    # similarity to the question. -1, the lowest possible similarity, turns the check off.
+    answer_min_similarity: float = Field(default=0.45, ge=-1, le=1)
+
     @model_validator(mode="after")
     def _overlap_is_smaller_than_chunk_size(self) -> Self:
         # A configuration error: it fails when the settings are created, not mid-upload.
