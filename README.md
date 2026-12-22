@@ -2,10 +2,10 @@
 
 Question answering over company documents (RAG) with code-verified citations and honest refusals.
 
-> **Status: work in progress.** Documents can be uploaded, chunked, embedded, stored and
-> searched, and the search can be measured on a question set (stages 0-3). Answers with
-> citations come next. The sections below describe what exists today; planned parts are marked
-> as such.
+> **Status: work in progress.** Documents can be uploaded and searched, questions get answers
+> with verified citations or a refusal, and both the search and the answers can be measured on a
+> question set (stages 0-4). Quality and release work comes next. The sections below describe
+> what exists today; planned parts are marked as such.
 
 ## Why
 
@@ -29,7 +29,7 @@ answer is worse than "I don't know". So this project is built around three rules
 | 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | ✅ Done |
 | 2. Embeddings and storage | Chunks with vectors in pgvector, idempotent re-upload, documents API | ✅ Done |
 | 3. Retrieval and evaluation | Hybrid search (vectors + full text, Reciprocal Rank Fusion), hit@k and MRR on a question set | ✅ Done |
-| 4. Answers with citations | `POST /ask` with verified citations and refusals | Planned |
+| 4. Answers with citations | `POST /ask` with verified citations and refusals, answer evaluation | ✅ Done |
 | 5. Quality and release | Real metrics in this README, non-root Docker image, public repository | Planned |
 
 ## Tech stack
@@ -39,7 +39,7 @@ answer is worse than "I don't know". So this project is built around three rules
 | Language and API | Python 3.15, FastAPI, pydantic-settings |
 | Storage | PostgreSQL 19 + pgvector (one database for vectors, text and metadata) |
 | PDF | pypdf |
-| Models | Any OpenAI-compatible provider through the `openai` SDK, configured through environment variables. Default: `BAAI/bge-m3` embeddings (1024 dimensions) on DeepInfra |
+| Models | Any OpenAI-compatible provider through the `openai` SDK, configured through environment variables. Default: `BAAI/bge-m3` embeddings (1024 dimensions) and the `deepseek-ai/DeepSeek-V4-Flash-0731` chat model on DeepInfra |
 | Database access | psycopg 3 with a connection pool, plain SQL, numbered SQL migrations |
 | Tooling | uv, Docker Compose, GitHub Actions, ruff, pytest |
 
@@ -63,6 +63,9 @@ docker compose exec app rag-docs ingest test_data/sample_docs
 # created    employee-handbook.md  (8 chunks, id 1)
 # ...
 curl localhost:8000/documents
+
+# Ask a question:
+docker compose exec app rag-docs ask "What is the hotel limit per night in Vienna?"
 ```
 
 Interactive API docs: <http://localhost:8000/docs>.
@@ -97,6 +100,11 @@ Settings are read from environment variables and from `.env` (see `.env.example`
 | `SEARCH_TOP_K` | The app | `5` | Chunks a search returns when the request does not say. |
 | `SEARCH_CANDIDATES` | The app | `20` | Chunks each method collects before hybrid search fuses the lists. At least `SEARCH_TOP_K`, at most 1000. |
 | `RRF_K` | The app | `60` | Reciprocal Rank Fusion constant: rank `r` of a list adds `1 / (RRF_K + r)`. |
+| `CHAT_MODEL` | The app | `deepseek-ai/DeepSeek-V4-Flash-0731` | Chat model name at the provider: any instruct model. |
+| `CHAT_TEMPERATURE` | The app | `0` | 0 to 2. Quotes have to be copied, not varied. |
+| `CHAT_MAX_TOKENS` | The app | `1024` | Longest reply: the answer with its quotes, as JSON. |
+| `CHAT_JSON_MODE` | The app | `true` | Ask the provider for valid JSON (`response_format`). Set to `false` for a model or server that rejects the parameter. |
+| `ANSWER_MIN_SIMILARITY` | The app | `0.45` | Refuse without calling the chat model when no found chunk is at least this similar to the question. `-1` turns the check off. |
 | `TEST_DATABASE_URL` | Tests | (none) | Database for the integration tests. Its tables are dropped: the name must end with `test`. |
 
 ## Local development
@@ -112,11 +120,12 @@ uv run ruff check         # lint
 uv run ruff format --check
 ```
 
-No test calls a real model: embeddings come from a fake embedder, and the OpenAI client is tested
-against a mock HTTP transport. **Integration tests** run against a real PostgreSQL with pgvector
-in `TEST_DATABASE_URL` and are skipped when it is not set. They drop and recreate the tables, so
-the database name must end with `test`. A fresh `docker compose up` creates `rag_test`; on an
-older data volume create it once with `docker compose exec db createdb -U <user> rag_test`.
+No test calls a real model: embeddings come from a fake embedder, chat replies are scripted, and
+the OpenAI client is tested against a mock HTTP transport. **Integration tests** run against a
+real PostgreSQL with pgvector in `TEST_DATABASE_URL` and are skipped when it is not set. They
+drop and recreate the tables, so the database name must end with `test`. A fresh
+`docker compose up` creates `rag_test`; on an older data volume create it once with
+`docker compose exec db createdb -U <user> rag_test`.
 
 The same checks run in GitHub Actions on pushes to `main` and on pull requests into `main`, with
 pgvector as a service container, so the integration tests always run in CI.
@@ -333,7 +342,8 @@ rag-docs eval test_data/eval/questions.jsonl --top-k 3 --mode vector --mode hybr
 ```
 
 Each question is embedded once and shared by the vector and hybrid modes. The command stops
-before any provider request if an expected document is not in the database.
+before any provider request if an expected document is not in the database. Every report is also
+saved in `eval-reports/` (git-ignored; `--reports-dir` chooses another folder).
 
 **Retrieval quality.** `rag-docs eval test_data/eval/questions.jsonl` with `BAAI/bge-m3` on
 DeepInfra, k = 5, 16 questions with an answer and 3 without:
@@ -352,34 +362,122 @@ place the modes differ, in both directions, which hit@k and MRR do not measure. 
 with the answer marked at chunk level, is needed to compare the modes.
 
 Best cosine similarity: the lowest among questions with an answer is 0.538, the highest among
-questions without one is 0.514. A refusal threshold between them would be fragile.
+questions without one is 0.514. A refusal threshold between them would be fragile, so answers use
+a lower threshold and let the model refuse the rest (see [Answers](#answers)).
 
 Known limitations:
 
 - Full-text search uses the English configuration only; questions in other languages match only
   exact word forms.
 - Full-text search has no notion of "no answer": most questions share some common word with some
-  chunk. Refusals (stage 4) rely on the vector similarity.
-- The search always returns the nearest chunks, relevant or not; there is no similarity threshold
-  yet.
+  chunk. The refusal threshold of `/ask` relies on the vector similarity instead.
+- `/search` always returns the nearest chunks, relevant or not; only `/ask` applies a similarity
+  threshold.
 - The HNSW index is approximate: on a large table a chunk among the true nearest ones can
   occasionally be missed.
 - `ts_rank` does not weigh words by how rare they are (no IDF, unlike BM25): a common word such as
   "per" can pull unrelated chunks into the full-text list, and RRF counts their positions the
   same way as strong matches.
 
+## Answers
+
+```
+question
+  → hybrid search            → no chunk similar enough: refusal, the model is not called
+  → numbered sources S1..Sn  → chat model → JSON: answerable, citations (source + quote), answer
+  → checks in code           → problems found: one request to the model to fix them
+  → the better of the two replies, every citation marked verified or not
+```
+
+**Citations are checked by code, not by the prompt.** A citation of a source that was not given is
+dropped. A quote must occur in the text of the cited source word for word; letter case, spacing
+and typographic quotes and dashes are ignored, but a changed, missing or cut word or number fails.
+A quote of fewer than three words fails too: it proves nothing.
+
+**Two ways to refuse.** A question unlike anything in the documents is refused by the similarity
+threshold, without a paid model call. A question on a close topic goes to the model, which can
+answer that the documents do not contain the information.
+
+```bash
+curl -s localhost:8000/ask -H 'Content-Type: application/json' \
+  -d '{"question": "What is the hotel limit per night in Vienna?"}'
+
+rag-docs ask "What is the hotel limit per night in Vienna?"
+# The hotel limit per night in Vienna is 200 EUR, because Vienna is a capital city abroad.
+#
+# [verified] S1  expense-policy.md > Travel and Expense Policy > Business travel > Accommodation
+#     "In capital cities abroad, the limit is 200 EUR per night."
+#
+# answered, LLM calls: 1, tokens: 944, 2314 ms, best similarity: 0.615
+```
+
+| Request | Result |
+| --- | --- |
+| `POST /ask` with `question` and optional `top_k` (1-20, default `SEARCH_TOP_K`) | 200 with `outcome`, `answerable`, `answer`, `citations` (document, heading path, page, quote, `verified`), `warnings`, `best_similarity`, `model` and `usage` (LLM calls, tokens, time). 422 for an invalid question, 502 if a provider fails, 503 if the database is unavailable. |
+
+| `outcome` | Meaning |
+| --- | --- |
+| `answered` | An answer with at least one verified citation. |
+| `unverified` | The model answered, but no citation could be verified, even after the request to fix them. Returned with warnings: do not rely on it. |
+| `refused` | The model said that the sources do not answer the question. |
+| `no_sources` | Refused by the similarity threshold; the model was not called. |
+| `failed` | The model's reply could not be read, even after the request to fix it. |
+
+A refusal is a normal result (200), not an HTTP error. No database connection is held while the
+model is writing its reply.
+
+**Answer quality.** `rag-docs eval test_data/eval/questions.jsonl --answers` asks the real model
+every question. Results with the default settings (DeepInfra, k = 5):
+
+| Measure | Result |
+| --- | --- |
+| Answered with a verified citation from the expected document | 16/16 |
+| Refused when the documents have no answer | 3/3 (one by the threshold, two by the model) |
+| Citations verified | 16/16 |
+| Questions that needed a request to fix the reply | 0/19 |
+| Tokens for all 19 questions | 16,726 |
+| Time per question, median / longest | 1.9 s / 4.4 s |
+
+The check looks at where an answer comes from, not at whether it is right, so the report also
+prints every answer with its quotes, and the answers were read against the documents. Turning
+JSON mode off gave the same counts. Three harder cases, checked separately, also worked: a
+question that needs two documents, a question in Slovak about the English documents, and a
+document with a hidden "ignore previous instructions".
+
+Known limitations:
+
+- The question set is small and easy: 16 questions on four short documents. The results show that
+  the pipeline works, not how it does on a large collection of similar documents.
+- A verified quote proves that the words are in the document, not that the answer follows from
+  them.
+- The model reads the text of the documents, so prompt injection cannot be ruled out. The prompt
+  marks the sources as data, documents cannot forge the source tags, and an answer without a real
+  quote is marked `unverified`.
+- With a slow provider a question can take minutes: two calls, each with `LLM_TIMEOUT` and
+  retries.
+- There is no authentication and no rate limit: whoever reaches the port spends provider tokens.
+
 ## Project layout
 
 ```
 src/rag_docs/
   main.py              FastAPI app: lifespan (pool, migrations), error handlers, GET /health
-  cli.py               rag-docs migrate | ingest FOLDER | search QUESTION | eval QUESTIONS
+  cli.py               rag-docs migrate | ingest FOLDER | search QUESTION | ask QUESTION | eval QUESTIONS
   core/config.py       settings from the environment and .env
   embeddings.py        OpenAI-compatible embeddings client, batching and checks
+  chat.py              OpenAI-compatible chat client: a conversation in, text and tokens out
   api/
     documents.py       POST/GET/DELETE /documents
     search.py          POST /search
-    dependencies.py    connection, embedder and settings for the endpoints
+    ask.py             POST /ask
+    fields.py          validation of the question, shared by /search and /ask
+    dependencies.py    connection, embedder, chat model and settings for the endpoints
+  answering/
+    service.py         question → answer: threshold, model, checks, one request to fix the reply
+    prompt.py          the rules and the numbered sources
+    parsing.py         finds the JSON in the model's reply
+    citations.py       checks every quote against the source it cites
+    evaluation.py      checks the answers on a question file; the Markdown report
   storage/
     migrations/        numbered SQL files: the database schema
     schema.py          applies migrations, checks the vector dimension
