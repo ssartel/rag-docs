@@ -1,20 +1,25 @@
-"""Command line: `rag-docs migrate`, `ingest FOLDER`, `search QUESTION` and `eval QUESTIONS`.
+"""Command line: `rag-docs migrate`, `ingest FOLDER`, `search QUESTION`, `ask QUESTION` and
+`eval QUESTIONS`.
 
 Ingesting a folder works on the database directly, through the same ingest_document as the
 API, so both give the same result for the same file: an upload after a folder ingest is
-"unchanged", and the other way round. Searching uses the same retrieve as POST /search, and
-the evaluation runs it on a file of questions with known answers.
+"unchanged", and the other way round. Searching uses the same retrieve as POST /search and
+asking the same answer_question as POST /ask. The evaluation runs the search on a file of
+questions with known answers.
 """
 
 import argparse
 import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import psycopg
 from psycopg import Connection
 
+from rag_docs.answering.service import Answer, Outcome, answer_question
+from rag_docs.chat import ChatError, OpenAIChatModel
 from rag_docs.core.config import Settings, get_settings
 from rag_docs.embeddings import Embedder, EmbeddingError, OpenAIEmbedder
 from rag_docs.ingestion.errors import DocumentLoadError
@@ -30,6 +35,7 @@ from rag_docs.search.evaluation import (
 from rag_docs.search.retriever import MethodResult, Retrieved, SearchMode, retrieve
 from rag_docs.storage.documents import list_documents
 from rag_docs.storage.schema import check_embedding_dimensions, migrate
+from rag_docs.storage.search import SearchHit
 
 _PREVIEW_LENGTH = 100
 
@@ -100,6 +106,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     search.add_argument(
         "--debug", action="store_true", help="show the rank and score of each search method"
     )
+    ask = commands.add_parser("ask", help="answer a question from the documents, with citations")
+    ask.add_argument("question")
+    ask.add_argument(
+        "--top-k",
+        type=_positive_int,
+        default=None,
+        help="chunks the model gets as sources; default: SEARCH_TOP_K",
+    )
     evaluation = commands.add_parser(
         "eval", help="measure hit@1, hit@k and MRR on a JSONL file of questions"
     )
@@ -115,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="evaluate only this mode; repeat for several (default: all three)",
     )
     args = parser.parse_args(argv)
-    if args.command == "search" and not args.question.strip():
+    if args.command in {"search", "ask"} and not args.question.strip():
         parser.error("the question is empty")
     questions: list[EvalQuestion] = []
     if args.command == "eval":
@@ -146,6 +160,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 top_k=args.top_k,
                 debug=args.debug,
             )
+        if args.command == "ask":
+            return _ask(conn, settings, args.question, top_k=args.top_k)
         return _ingest(conn, settings, args.folder, force=args.force)
 
 
@@ -208,6 +224,31 @@ def _search(
     return 0
 
 
+def _ask(conn: Connection, settings: Settings, question: str, *, top_k: int | None) -> int:
+    """Print the answer. A refusal is an answer too (code 0); an unreadable reply is not."""
+    search = partial(
+        retrieve,
+        conn,
+        OpenAIEmbedder.from_settings(settings),
+        mode=SearchMode.HYBRID,
+        top_k=settings.search_top_k if top_k is None else top_k,
+        candidates=settings.search_candidates,
+        rrf_k=settings.rrf_k,
+    )
+    try:
+        answer = answer_question(
+            question,
+            search=search,
+            chat_model=OpenAIChatModel.from_settings(settings),
+            min_similarity=settings.answer_min_similarity,
+        )
+    except (EmbeddingError, ChatError) as error:
+        print(f"stopped: {error}", file=sys.stderr)
+        return 1
+    print(format_answer(answer))
+    return 1 if answer.outcome is Outcome.FAILED else 0
+
+
 def _evaluate(
     conn: Connection,
     settings: Settings,
@@ -250,17 +291,40 @@ def format_results(results: Sequence[Retrieved], *, debug: bool) -> str:
     blocks = []
     for rank, result in enumerate(results, start=1):
         hit = result.hit
-        source = " > ".join((hit.source_name, *hit.heading_path))
-        if hit.page is not None:
-            source += f" (page {hit.page})"
         text = " ".join(hit.text.split())
         if len(text) > _PREVIEW_LENGTH:
             text = text[: _PREVIEW_LENGTH - 3] + "..."
-        lines = [f"{rank:>2}  {result.score:.4f}  {source}", f"    {text}"]
+        lines = [f"{rank:>2}  {result.score:.4f}  {_place(hit)}", f"    {text}"]
         if debug:
             lines.append(f"    vector: {_method(result.vector)}   text: {_method(result.text)}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
+
+
+def format_answer(answer: Answer) -> str:
+    """The answer, its citations with their places, the warnings, and a line of numbers."""
+    blocks = [answer.text]
+    blocks += [
+        f"[{'verified' if citation.verified else 'NOT VERIFIED'}] "
+        f"{citation.source.id}  {_place(citation.source.hit)}\n"
+        f'    "{" ".join(citation.quote.split())}"'
+        for citation in answer.citations
+    ]
+    if answer.warnings:
+        blocks.append("\n".join(f"warning: {warning}" for warning in answer.warnings))
+    tokens = "unknown" if answer.usage is None else answer.usage.total_tokens
+    similarity = "-" if answer.best_similarity is None else f"{answer.best_similarity:.3f}"
+    blocks.append(
+        f"{answer.outcome}, LLM calls: {answer.llm_calls}, tokens: {tokens}, "
+        f"{answer.elapsed_ms} ms, best similarity: {similarity}"
+    )
+    return "\n\n".join(blocks)
+
+
+def _place(hit: SearchHit) -> str:
+    """Where a chunk is: "expense-policy.md > Travel > Hotels", with the page of a PDF."""
+    place = " > ".join((hit.source_name, *hit.heading_path))
+    return place if hit.page is None else f"{place} (page {hit.page})"
 
 
 def _method(result: MethodResult | None) -> str:

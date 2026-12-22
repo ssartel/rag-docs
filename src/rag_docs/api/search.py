@@ -7,32 +7,19 @@ sources, and with "debug": true, why each chunk is there.
 from typing import Annotated
 
 from fastapi import APIRouter, status
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import BaseModel, Field
 
 from rag_docs.api.dependencies import ConnectionDep, EmbedderDep, SettingsDep
+from rag_docs.api.fields import Question
 from rag_docs.search.retriever import MethodResult, Retrieved, SearchMode, retrieve
 
 router = APIRouter(prefix="/search", tags=["search"])
 
-MAX_QUESTION_LENGTH = 2000
 MAX_TOP_K = 50
 
 
-def _visible_text(question: str) -> str:
-    # PostgreSQL cannot store or compare text with NUL: reject it here with a 422, not
-    # later with a database error. Blank questions are a 422 too, not an empty result.
-    if "\x00" in question:
-        msg = "the question contains a NUL character"
-        raise ValueError(msg)
-    question = question.strip()
-    if not question:
-        msg = "the question is empty"
-        raise ValueError(msg)
-    return question
-
-
 class SearchIn(BaseModel):
-    question: Annotated[str, Field(max_length=MAX_QUESTION_LENGTH), AfterValidator(_visible_text)]
+    question: Question
     # None: SEARCH_TOP_K from the settings.
     top_k: Annotated[int | None, Field(ge=1, le=MAX_TOP_K)] = None
     mode: SearchMode = SearchMode.HYBRID

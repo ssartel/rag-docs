@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from psycopg import OperationalError
 from psycopg_pool import ConnectionPool
 
-from rag_docs.api import documents, search
+from rag_docs.api import ask, documents, search
 from rag_docs.chat import ChatError, OpenAIChatModel
 from rag_docs.core.config import get_settings
 from rag_docs.embeddings import EmbeddingError, OpenAIEmbedder
@@ -55,6 +55,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="rag-docs", lifespan=lifespan)
 app.include_router(documents.router)
 app.include_router(search.router)
+app.include_router(ask.router)
 
 
 @app.exception_handler(OperationalError)

@@ -7,12 +7,13 @@ import psycopg
 import pytest
 
 from rag_docs import cli
+from rag_docs.chat import ChatError
 from rag_docs.core.config import get_settings
 from rag_docs.embeddings import EmbeddingError
 from rag_docs.ingestion.pipeline import IngestStatus
 
 if TYPE_CHECKING:
-    from tests.conftest import FakeEmbedder
+    from tests.conftest import FakeChatModel, FakeEmbedder
 
 pytestmark = pytest.mark.integration
 
@@ -150,6 +151,106 @@ def test_search_command_reports_a_provider_failure(
     ids=["empty-question", "top-k-0", "bad-mode"],
 )
 def test_search_command_rejects_wrong_arguments(arguments: list[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(arguments)
+
+    assert exit_info.value.code == 2
+
+
+@pytest.fixture
+def answering(
+    environment: None,
+    searchable: FakeEmbedder,
+    chat_model: FakeChatModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> FakeChatModel:
+    """The folder ingested, both providers replaced by fakes, no similarity threshold."""
+    monkeypatch.setenv("ANSWER_MIN_SIMILARITY", "-1")
+    get_settings.cache_clear()
+    monkeypatch.setattr(cli.OpenAIChatModel, "from_settings", lambda settings: chat_model)
+    return chat_model
+
+
+VACATION_REPLY = json.dumps(
+    {
+        "answerable": True,
+        "citations": [{"source": "S1", "quote": "Vacation is 25 days."}],
+        "answer": "25 days.",
+    }
+)
+
+
+def test_ask_command_prints_the_answer_and_its_citations(
+    answering: FakeChatModel, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answering.replies = [VACATION_REPLY]
+
+    assert cli.main(["ask", "How long is the vacation?", "--top-k", "1"]) == 0
+
+    output = capsys.readouterr().out
+    assert output.startswith(
+        '25 days.\n\n[verified] S1  b-handbook.md > Handbook\n    "Vacation is 25 days."\n\n'
+    )
+    assert "answered, LLM calls: 1, tokens: 120, " in output
+    assert answering.calls[0][1].content.count("<source id=") == 1  # --top-k
+
+
+def test_ask_command_uses_the_top_k_of_the_settings(answering: FakeChatModel) -> None:
+    answering.replies = [VACATION_REPLY]
+
+    assert cli.main(["ask", "How long is the vacation?"]) == 0
+
+    assert answering.calls[0][1].content.count("<source id=") == 2  # both stored chunks
+
+
+def test_ask_command_refuses_below_the_threshold(
+    answering: FakeChatModel, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANSWER_MIN_SIMILARITY", "0.99")
+    get_settings.cache_clear()
+
+    assert cli.main(["ask", "Who won the cup?"]) == 0  # a refusal is a normal answer
+
+    assert "no_sources, LLM calls: 0, tokens: 0, " in capsys.readouterr().out
+    assert answering.calls == []
+
+
+def test_ask_command_fails_if_the_reply_cannot_be_read(
+    answering: FakeChatModel, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answering.replies = ["No JSON here."] * 2
+
+    assert cli.main(["ask", "Vacation?"]) == 1
+    assert "warning: the model's reply could not be read" in capsys.readouterr().out
+
+
+def test_ask_command_reports_a_provider_failure(
+    answering: FakeChatModel, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answering.replies = [ChatError("the chat request failed: 401 invalid key")]
+
+    assert cli.main(["ask", "Vacation?"]) == 1
+    assert "stopped: the chat request failed: 401" in capsys.readouterr().err
+
+
+def test_ask_command_reports_an_embeddings_failure(
+    answering: FakeChatModel,
+    searchable: FakeEmbedder,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(texts: object) -> None:
+        raise EmbeddingError("the embeddings request failed: 401 invalid key")
+
+    monkeypatch.setattr(searchable, "embed", fail)
+
+    assert cli.main(["ask", "Vacation?"]) == 1
+    assert "stopped: the embeddings request failed: 401" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("environment")
+@pytest.mark.parametrize("arguments", [["ask", "  "], ["ask", "x", "--top-k", "0"]])
+def test_ask_command_rejects_wrong_arguments(arguments: list[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         cli.main(arguments)
 
