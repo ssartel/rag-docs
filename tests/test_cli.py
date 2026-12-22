@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,6 +17,14 @@ if TYPE_CHECKING:
     from tests.conftest import FakeChatModel, FakeEmbedder
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def reports_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The reports of the tests must not end up among the developer's own."""
+    folder = tmp_path / "eval-reports"
+    monkeypatch.setattr(cli, "DEFAULT_REPORTS_DIR", folder)
+    return folder
 
 
 @pytest.fixture
@@ -372,7 +381,10 @@ def test_eval_answers_command_works_without_answerable_questions(
 
 
 def test_eval_answers_command_stops_when_the_provider_fails(
-    answering: FakeChatModel, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    answering: FakeChatModel,
+    tmp_path: Path,
+    reports_dir: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     answering.replies = [VACATION_REPLY, ChatError("the chat request failed: 401 invalid key")]
     path = questions_file(tmp_path, VACATION, CUP)
@@ -381,6 +393,7 @@ def test_eval_answers_command_stops_when_the_provider_fails(
 
     captured = capsys.readouterr()
     assert captured.out == ""  # no half of a report
+    assert list(reports_dir.iterdir()) == []
     assert "stopped at question 2: the chat request failed: 401" in captured.err
 
 
@@ -392,6 +405,83 @@ def test_eval_answers_command_needs_the_expected_documents(
     assert cli.main(["eval", str(path), "--answers"]) == 1
     assert "not in the database: absent.md" in capsys.readouterr().err
     assert answering.calls == []
+
+
+def test_eval_commands_keep_every_report(
+    answering: FakeChatModel,
+    tmp_path: Path,
+    reports_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    answering.replies = [VACATION_REPLY]
+    path = questions_file(tmp_path, VACATION)
+
+    assert cli.main(["eval", str(path)]) == 0
+    search = capsys.readouterr()
+    assert cli.main(["eval", str(path), "--answers"]) == 0
+    answers = capsys.readouterr()
+
+    saved = {file.name.split("_")[-1]: file for file in reports_dir.iterdir()}
+    assert sorted(saved) == ["answers.md", "search.md"]
+    for file in saved.values():
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d_\d{6}_(answers|search)\.md", file.name)
+    # The file is what was printed; where it is goes to stderr.
+    assert saved["search.md"].read_text(encoding="utf-8") == search.out
+    assert saved["answers.md"].read_text(encoding="utf-8") == answers.out
+    assert f"saved: {saved['search.md']}" in search.err
+    assert f"saved: {saved['answers.md']}" in answers.err
+
+
+def test_eval_command_saves_to_the_chosen_folder(
+    answering: FakeChatModel, tmp_path: Path, reports_dir: Path
+) -> None:
+    folder = tmp_path / "runs" / "december"
+    path = questions_file(tmp_path, VACATION)
+
+    assert cli.main(["eval", str(path), "--reports-dir", str(folder)]) == 0
+
+    assert len(list(folder.iterdir())) == 1
+    assert not reports_dir.exists()
+
+
+def test_a_report_that_cannot_be_saved_is_still_printed(
+    answering: FakeChatModel,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_open = Path.open
+
+    def disk_full(self: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if mode == "x":
+            raise OSError("No space left on device")
+        return real_open(self, mode, *args, **kwargs)
+
+    answering.replies = [VACATION_REPLY]
+    path = questions_file(tmp_path, VACATION)
+    monkeypatch.setattr(Path, "open", disk_full)
+
+    assert cli.main(["eval", str(path), "--answers"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out.startswith("Answer evaluation: ")
+    assert "the report is not saved: No space left on device" in captured.err
+
+
+def test_eval_command_needs_a_usable_reports_folder_before_it_asks(
+    answering: FakeChatModel,
+    searchable: FakeEmbedder,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = questions_file(tmp_path, VACATION)
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["eval", str(path), "--answers", "--reports-dir", str(path)])  # it is a file
+
+    assert exit_info.value.code == 2
+    assert "cannot create the folder for the reports" in capsys.readouterr().err
+    assert (answering.calls, searchable.calls) == ([], [])
 
 
 @pytest.mark.parametrize(

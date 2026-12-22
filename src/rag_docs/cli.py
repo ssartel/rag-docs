@@ -5,13 +5,15 @@ Ingesting a folder works on the database directly, through the same ingest_docum
 API, so both give the same result for the same file: an upload after a folder ingest is
 "unchanged", and the other way round. Searching uses the same retrieve as POST /search and
 asking the same answer_question as POST /ask. The evaluation runs the search, or with
---answers the whole way to the answer, on a file of questions with known answers.
+--answers the whole way to the answer, on a file of questions with known answers, and keeps
+every report in a folder.
 """
 
 import argparse
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
@@ -39,6 +41,8 @@ from rag_docs.storage.schema import check_embedding_dimensions, migrate
 from rag_docs.storage.search import SearchHit
 
 _PREVIEW_LENGTH = 100
+# Git-ignored: the reports are the history of one machine's runs, not a part of the code.
+DEFAULT_REPORTS_DIR = Path("eval-reports")
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +141,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=[mode.value for mode in SearchMode],
         help="evaluate only this search mode; repeat for several (default: all three)",
     )
+    evaluation.add_argument(
+        "--reports-dir",
+        type=Path,
+        default=DEFAULT_REPORTS_DIR,
+        help=f"folder that keeps the report of every run (default: {DEFAULT_REPORTS_DIR})",
+    )
     args = parser.parse_args(argv)
     if args.command in {"search", "ask"} and not args.question.strip():
         parser.error("the question is empty")
@@ -153,6 +163,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         # The search metrics need a known document; refusals can be checked without any.
         if not args.answers and not any(question.answerable for question in questions):
             parser.error(f"{args.questions} has no question with an expected_source")
+        # Before the run: its requests are paid for, and the report must have a place to go.
+        try:
+            args.reports_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            parser.error(f"cannot create the folder for the reports: {error}")
 
     settings = get_settings()
     with psycopg.connect(str(settings.database_url), autocommit=True) as conn:
@@ -163,10 +178,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         check_embedding_dimensions(conn, settings.embedding_dimensions)
         if args.command == "eval" and args.answers:
-            return _evaluate_answers(conn, settings, questions, top_k=args.top_k)
+            return _evaluate_answers(
+                conn, settings, questions, top_k=args.top_k, reports_dir=args.reports_dir
+            )
         if args.command == "eval":
             modes = [SearchMode(mode) for mode in dict.fromkeys(args.modes or SearchMode)]
-            return _evaluate(conn, settings, questions, modes=modes, top_k=args.top_k)
+            return _evaluate(
+                conn,
+                settings,
+                questions,
+                modes=modes,
+                top_k=args.top_k,
+                reports_dir=args.reports_dir,
+            )
         if args.command == "search":
             return _search(
                 conn,
@@ -279,6 +303,7 @@ def _evaluate(
     *,
     modes: list[SearchMode],
     top_k: int | None,
+    reports_dir: Path,
 ) -> int:
     if not _documents_are_stored(conn, questions):
         return 1
@@ -295,14 +320,18 @@ def _evaluate(
     except EmbeddingError as error:
         print(f"stopped: {error}", file=sys.stderr)
         return 1
-    print(format_report(reports))
-    return 0
+    return _publish_report(format_report(reports), reports_dir, kind="search")
 
 
 def _evaluate_answers(
-    conn: Connection, settings: Settings, questions: list[EvalQuestion], *, top_k: int | None
+    conn: Connection,
+    settings: Settings,
+    questions: list[EvalQuestion],
+    *,
+    top_k: int | None,
+    reports_dir: Path,
 ) -> int:
-    """Print the report to stdout and the progress to stderr: `> report.md` keeps the report."""
+    """Ask every question, with the progress on stderr. A stopped run leaves no report."""
     if not _documents_are_stored(conn, questions):
         return 1
     results: list[AnswerResult] = []
@@ -322,7 +351,24 @@ def _evaluate_answers(
         f"threshold {settings.answer_min_similarity}, temperature {settings.chat_temperature}, "
         f"JSON mode {'on' if settings.chat_json_mode else 'off'}"
     )
-    print(format_answer_report(results, run=run))
+    return _publish_report(format_answer_report(results, run=run), reports_dir, kind="answers")
+
+
+def _publish_report(report: str, folder: Path, *, kind: str) -> int:
+    """Print the report and keep it as folder/2026-12-22_153012_answers.md.
+
+    It is printed first: if the file cannot be written, a paid run is not lost.
+    """
+    print(report)
+    path = folder / f"{datetime.now().astimezone():%Y-%m-%d_%H%M%S}_{kind}.md"
+    try:
+        # "x": never overwrite the report of another run.
+        with path.open("x", encoding="utf-8") as file:
+            file.write(report + "\n")
+    except OSError as error:
+        print(f"the report is not saved: {error}", file=sys.stderr)
+        return 1
+    print(f"saved: {path}", file=sys.stderr)
     return 0
 
 
