@@ -128,7 +128,8 @@ drop and recreate the tables, so the database name must end with `test`. A fresh
 `docker compose exec db createdb -U <user> rag_test`.
 
 The same checks run in GitHub Actions on pushes to `main` and on pull requests into `main`, with
-pgvector as a service container, so the integration tests always run in CI.
+pgvector as a service container, so the integration tests always run in CI. A second job builds the
+image, checks that it does not run as root, and starts the stack as in the quick start.
 
 While the stack runs, source changes in `src/` are reloaded automatically: the project folder is
 mounted into the container. Rebuild the image (`docker compose up -d --build`) only after changing
