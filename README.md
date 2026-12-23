@@ -134,6 +134,10 @@ While the stack runs, source changes in `src/` are reloaded automatically: the p
 mounted into the container. Rebuild the image (`docker compose up -d --build`) only after changing
 dependencies or the `rag-docs` command in `[project.scripts]`.
 
+The container runs as an unprivileged user with id 1000, the usual id of the first Linux user. If
+yours is different (`id -u`), the app may be unable to read `.env` or save evaluation reports in
+the mounted folder: set `user: "<uid>:<gid>"` for `app` in `docker-compose.override.yaml`.
+
 ### Optional: reverse proxy
 
 `docker-compose.override.yaml.example` serves the API through an existing Traefik instance under a

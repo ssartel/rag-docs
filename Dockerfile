@@ -20,6 +20,13 @@ COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev
 
+# Everything above belongs to root, so the app can read its code and packages but not change
+# them. 1000 is the usual id of the first Linux user: with the project folder mounted
+# (docker-compose.yaml), files the app creates there belong to that user, not to root.
+RUN groupadd --gid 1000 app \
+    && useradd --uid 1000 --gid app --no-create-home --shell /usr/sbin/nologin app
+USER app
+
 EXPOSE 8000
 
 CMD ["uvicorn", "rag_docs.main:app", "--host", "0.0.0.0", "--port", "8000"]
