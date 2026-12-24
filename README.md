@@ -6,10 +6,12 @@ Question answering over company documents (RAG) with code-verified citations and
 
 ```
 $ rag-docs ask "Is the hotel limit in Vienna 500 EUR per night?"
-No, the hotel limit in Vienna is 200 EUR per night, not 500 EUR.
+No, the hotel limit in Vienna (a capital city abroad) is 200 EUR per night, not 500 EUR.
 
 [verified] S1  expense-policy.md > Travel and Expense Policy > Business travel > Accommodation
     "In capital cities abroad, the limit is 200 EUR per night."
+
+answered, LLM calls: 1, tokens: 966, 1702 ms, best similarity: 0.635
 ```
 
 ## Why
