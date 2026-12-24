@@ -1,4 +1,4 @@
--- Documents and their chunks with embeddings and full-text vectors (stage 2).
+-- Documents and their chunks with embeddings and full-text vectors.
 
 -- Also in docker/db/init, but that script runs only on an empty data volume: here the
 -- extension is guaranteed in every database the app migrates, the test database included.

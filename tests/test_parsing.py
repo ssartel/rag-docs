@@ -84,7 +84,7 @@ def test_null_answer_is_empty() -> None:
         ('" S4 "', "S4"),
         ('"S05"', "S5"),
         ("6", "S6"),
-        ('"Source 1"', "Source 1"),  # kept: item 4 reports a source that does not exist
+        ('"Source 1"', "Source 1"),  # kept: check_citations reports it
         ('"S1, S2"', "S1, S2"),
     ],
 )
@@ -96,7 +96,7 @@ def test_source_ids_are_normalized(source: str, expected: str) -> None:
 
 
 def test_quote_and_answer_are_kept_as_they_are() -> None:
-    # Whitespace in a quote is item 4's business: it compares with normalized spacing.
+    # Whitespace in a quote is left to check_citations: it compares with normalized spacing.
     reply = (
         '{"answerable": true, "citations": [{"source": "S1", "quote": "  Up to\\n5 days. "}], '
         '"answer": " Five days.\\n"}'

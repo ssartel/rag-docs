@@ -19,7 +19,7 @@ out, or invent the quote altogether. So every citation is checked by code:
 
 Every kept citation gets verified True or False. Every failure is described in a problem
 for the model, in English: the answer step sends the problems back in its one attempt to fix
-the reply (item 5), so they say what is wrong and, where the code can tell, how to fix it.
+the reply, so they say what is wrong and, where the code can tell, how to fix it.
 """
 
 import re

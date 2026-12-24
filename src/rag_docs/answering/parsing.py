@@ -20,7 +20,7 @@ skipped as long as a later one fits. Objects inside an object are candidates too
 
 Broken JSON (a missing comma, a reply cut off at the token limit) is not repaired by
 guessing: AnswerParseError says what is wrong, and the answer step sends that message to the
-model in its one attempt to fix the reply (item 5). That is why the messages are in English
+model in its one attempt to fix the reply. That is why the messages are in English
 and speak to the model.
 """
 
@@ -51,7 +51,7 @@ class Citation:
     """A quote the model gives for a fact, and the id of the source it says it is from.
 
     Nothing about it is checked yet: the source may not exist and the quote may be invented.
-    That is item 4.
+    That is the job of citations.py.
     """
 
     source: str
@@ -72,8 +72,8 @@ class _Citation(BaseModel):
     @field_validator("source", mode="before")
     @classmethod
     def _source_id(cls, value: Any) -> Any:
-        # "[S1]", "s1" and a bare 1 all mean S1. Anything else is kept as it is: item 4
-        # reports a source that does not exist.
+        # "[S1]", "s1" and a bare 1 all mean S1. Anything else is kept as it is:
+        # check_citations reports a source that does not exist.
         if isinstance(value, int) and not isinstance(value, bool):
             return f"S{value}"
         if isinstance(value, str) and (match := _SOURCE_ID.fullmatch(value)):

@@ -110,7 +110,7 @@ def test_reply_text_and_usage() -> None:
 
     reply = model.complete(CONVERSATION)
 
-    # The text is returned as it came: finding the JSON in it is the parser's job (item 3).
+    # The text is returned as it came: finding the JSON in it is the parser's job.
     assert reply == ChatReply(text=text, usage=Usage(412, 57), truncated=False)
     assert reply.usage is not None
     assert reply.usage.total_tokens == 469

@@ -2,12 +2,12 @@
 
     question
        │
-       ▼ search                                   hybrid search (stage 3)
+       ▼ search                                   search/retriever.py, hybrid mode
        │  nothing found, or no chunk similar enough  →  NO_SOURCES, the model is not called
-       ▼ number_sources, build_messages            item 2
-       ▼ ChatModel.complete                        item 1
-       ▼ review: parse_answer, check_citations     items 3 and 4
-       │         and unconfirmed_numbers           stage 5
+       ▼ number_sources, build_messages            prompt.py
+       ▼ ChatModel.complete                        chat.py
+       ▼ review: parse_answer, check_citations     parsing.py, citations.py
+       │         and unconfirmed_numbers           numbers.py
        │  problems?  →  one more request: the model sees its reply and the problems
        ▼ the better of the two replies
     Answer: outcome, text, citations with "verified", warnings, LLM calls, tokens, time
