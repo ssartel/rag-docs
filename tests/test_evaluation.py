@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).parents[1]
 SAMPLE_DOCS = ROOT / "test_data" / "sample_docs"
 QUESTIONS = ROOT / "test_data" / "eval" / "questions.jsonl"
+HOLDOUT = ROOT / "test_data" / "eval" / "holdout.jsonl"
 
 
 # --- Metrics --------------------------------------------------------------------------------
@@ -87,6 +88,14 @@ def test_the_project_question_file_loads() -> None:
     assert questions[6] == EvalQuestion(
         "What is the hotel limit per night in Vienna?", "expense-policy.md"
     )
+
+
+def test_the_holdout_questions_are_new() -> None:
+    holdout = load_questions(HOLDOUT)
+
+    assert sum(question.answerable for question in holdout) == 6
+    assert len({question.question for question in holdout}) == len(holdout) == 14
+    assert not {q.question for q in holdout} & {q.question for q in load_questions(QUESTIONS)}
 
 
 def test_blank_lines_are_skipped_and_questions_stripped(tmp_path: Path) -> None:
