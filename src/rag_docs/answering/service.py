@@ -7,6 +7,7 @@
        ▼ number_sources, build_messages            item 2
        ▼ ChatModel.complete                        item 1
        ▼ review: parse_answer, check_citations     items 3 and 4
+       │         and unconfirmed_numbers           stage 5
        │  problems?  →  one more request: the model sees its reply and the problems
        ▼ the better of the two replies
     Answer: outcome, text, citations with "verified", warnings, LLM calls, tokens, time
@@ -14,7 +15,8 @@
 Outcomes:
 
 - ANSWERED: an answer with at least one verified citation. Citations that failed are kept
-  with verified False, and their problems become warnings.
+  with verified False, and their problems become warnings. So does a number of the answer
+  that is neither in a verified quote nor in the question.
 - UNVERIFIED: the model answered, but none of its citations could be verified, not even
   after the attempt to fix them. The answer is returned with a warning: it may be right,
   but nothing in the sources confirms it.
@@ -35,6 +37,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from rag_docs.answering.citations import CheckedCitation, CitationCheck, check_citations
+from rag_docs.answering.numbers import unconfirmed_numbers
 from rag_docs.answering.parsing import AnswerParseError, ParsedAnswer, parse_answer
 from rag_docs.answering.prompt import Source, build_messages, number_sources
 from rag_docs.chat import ChatError, ChatMessage, ChatModel, ChatReply, Usage
@@ -105,13 +108,25 @@ class _Review:
     reply: ChatReply
     parsed: ParsedAnswer | None  # None: the reply could not be read
     check: CitationCheck  # empty for a reply that could not be read and for a refusal
+    numbers: tuple[str, ...]  # of the answer, not confirmed; empty without a verified citation
     problems: tuple[str, ...]  # for the model, in English
 
     @property
-    def rank(self) -> tuple[bool, int, int]:
-        """Which of two replies is better: readable first, then more verified citations,
-        then fewer problems."""
-        return (self.parsed is not None, len(self.check.verified), -len(self.problems))
+    def rank(self) -> tuple[bool, bool, int, int, int]:
+        """Which of two replies is better: readable first, then with a verified citation, then
+        with fewer unconfirmed numbers, then more verified citations, then fewer problems.
+
+        The numbers come before the count of citations: a second quote does not make up for a
+        wrong limit.
+        """
+        verified = len(self.check.verified)
+        return (
+            self.parsed is not None,
+            verified > 0,
+            -len(self.numbers),
+            verified,
+            -len(self.problems),
+        )
 
 
 def answer_question(
@@ -172,7 +187,7 @@ def answer_question(
         return finish(Outcome.NO_SOURCES, NO_SOURCES_TEXT, llm_calls=0, usage=Usage(0, 0))
 
     messages = build_messages(question, sources)
-    first = _review(chat_model.complete(messages), sources)
+    first = _review(chat_model.complete(messages), question, sources)
     reviews = [first]
     warnings: list[str] = []
     if first.problems:
@@ -182,7 +197,7 @@ def answer_question(
             ChatMessage("user", _repair_request(first.problems)),
         ]
         try:
-            reviews.append(_review(chat_model.complete(repair), sources))
+            reviews.append(_review(chat_model.complete(repair), question, sources))
         except ChatError as error:
             logger.warning("The request to fix a reply failed: %s", error)
             warnings.append("the model could not be asked to fix its reply: the provider failed")
@@ -220,8 +235,8 @@ def answer_question(
     )
 
 
-def _review(reply: ChatReply, sources: Sequence[Source]) -> _Review:
-    """Read a reply and check its citations: everything the model should fix, if anything."""
+def _review(reply: ChatReply, question: str, sources: Sequence[Source]) -> _Review:
+    """Read a reply and check its citations and numbers: what the model should fix, if anything."""
     cut = (
         ("the reply was cut off at the token limit: make the answer and the quotes shorter",)
         if reply.truncated
@@ -230,17 +245,27 @@ def _review(reply: ChatReply, sources: Sequence[Source]) -> _Review:
     try:
         parsed = parse_answer(reply.text)
     except AnswerParseError as error:
-        return _Review(reply, None, _NOTHING_CHECKED, (str(error), *cut))
+        return _Review(reply, None, _NOTHING_CHECKED, (), (str(error), *cut))
     if not parsed.answerable:
         # A refusal needs no citations, and is not questioned: the code cannot know better.
-        return _Review(reply, parsed, _NOTHING_CHECKED, ())
+        return _Review(reply, parsed, _NOTHING_CHECKED, (), ())
     check = check_citations(parsed.citations, sources)
     problems = list(check.problems)
     if not parsed.citations:
         problems.append("the answer has no citations: support every fact with a quote")
     if not parsed.answer.strip():
         problems.append('"answer" is empty: write the answer to the question')
-    return _Review(reply, parsed, check, (*problems, *cut))
+    # Without a verified quote there is nothing to compare with, and that is already reported.
+    numbers: tuple[str, ...] = ()
+    if check.verified:
+        quotes = [citation.quote for citation in check.verified]
+        numbers = unconfirmed_numbers(parsed.answer, [question, *quotes])
+    if numbers:
+        problems.append(
+            f"the answer has numbers that no verified quote states: {', '.join(numbers)}; "
+            "correct them, or quote the words that state them"
+        )
+    return _Review(reply, parsed, check, numbers, (*problems, *cut))
 
 
 def _repair_request(problems: Sequence[str]) -> str:

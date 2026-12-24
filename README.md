@@ -399,6 +399,11 @@ dropped. A quote must occur in the text of the cited source word for word; lette
 and typographic quotes and dashes are ignored, but a changed, missing or cut word or number fails.
 A quote of fewer than three words fails too: it proves nothing.
 
+**Numbers are checked too.** A real quote does not stop the model from writing 500 where the quote
+says 200. So every number written in digits in the answer must be in a verified quote or in the
+question, compared by value (`1,000` = `1 000`, `4` = "four"). Otherwise the model is asked to fix
+the answer, and if the number stays, the answer carries a warning.
+
 **Two ways to refuse.** A question unlike anything in the documents is refused by the similarity
 threshold, without a paid model call. A question on a close topic goes to the model, which can
 answer that the documents do not contain the information.
@@ -454,7 +459,9 @@ Known limitations:
 - The question set is small and easy: 16 questions on four short documents. The results show that
   the pipeline works, not how it does on a large collection of similar documents.
 - A verified quote proves that the words are in the document, not that the answer follows from
-  them.
+  them. The number check catches only wrong digits: not a wrong "five days" in words, a lost "not",
+  or a right number about the wrong thing. A number the model computed or converted is reported
+  even when it is right.
 - The model reads the text of the documents, so prompt injection cannot be ruled out. The prompt
   marks the sources as data, documents cannot forge the source tags, and an answer without a real
   quote is marked `unverified`.
@@ -482,6 +489,7 @@ src/rag_docs/
     prompt.py          the rules and the numbered sources
     parsing.py         finds the JSON in the model's reply
     citations.py       checks every quote against the source it cites
+    numbers.py         finds numbers of the answer that no verified quote states
     evaluation.py      checks the answers on a question file; the Markdown report
   storage/
     migrations/        numbered SQL files: the database schema

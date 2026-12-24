@@ -367,6 +367,80 @@ def test_a_partly_verified_answer_after_the_repair_has_warnings(
     )
 
 
+# Numbers of the answer that no verified quote states.
+
+NIGHTS_ABROAD = "up to 160 EUR per night abroad"
+UNCONFIRMED_500 = (
+    "the answer has numbers that no verified quote states: 500; "
+    "correct them, or quote the words that state them"
+)
+
+
+def test_a_wrong_number_is_sent_back_and_fixed(chat_model: FakeChatModel) -> None:
+    chat_model.replies = [reply("500 EUR.", ("S1", QUOTE)), reply("200 EUR.", ("S1", QUOTE))]
+
+    answer = ask(chat_model)
+
+    assert f"- {UNCONFIRMED_500}" in repair_request(chat_model)
+    assert (answer.outcome, answer.text, answer.warnings) == (Outcome.ANSWERED, "200 EUR.", ())
+
+
+def test_a_wrong_number_that_stays_is_a_warning(chat_model: FakeChatModel) -> None:
+    wrong = reply("500 EUR.", ("S1", QUOTE))
+    chat_model.replies = [wrong, wrong]
+
+    answer = ask(chat_model)
+
+    assert (answer.outcome, answer.warnings) == (Outcome.ANSWERED, (UNCONFIRMED_500,))
+
+
+def test_a_number_of_the_question_needs_no_quote(chat_model: FakeChatModel) -> None:
+    chat_model.replies = [reply("No, 500 EUR is above the limit of 200 EUR.", ("S1", QUOTE))]
+
+    answer = ask(chat_model, question="Is a hotel for 500 EUR in Vienna reimbursed?")
+
+    assert (answer.llm_calls, answer.warnings) == (1, ())
+
+
+def test_an_unverified_quote_does_not_confirm_a_number(chat_model: FakeChatModel) -> None:
+    half = reply("200 or 500 EUR.", ("S1", QUOTE), ("S1", "In Vienna, the limit is 500 EUR."))
+    chat_model.replies = [half, half]
+
+    assert UNCONFIRMED_500 in ask(chat_model).warnings
+
+
+def test_a_right_number_wins_over_more_citations(chat_model: FakeChatModel) -> None:
+    chat_model.replies = [
+        reply("500 EUR.", ("S1", QUOTE), ("S1", NIGHTS_ABROAD)),
+        reply("200 EUR.", ("S1", QUOTE)),
+    ]
+
+    assert ask(chat_model).text == "200 EUR."
+
+
+def test_a_verified_citation_wins_over_an_answer_without_numbers(
+    chat_model: FakeChatModel,
+) -> None:
+    chat_model.replies = [
+        reply("500 EUR.", ("S1", QUOTE)),
+        reply("It is limited.", ("S1", "Vienna is limited.")),
+    ]
+
+    answer = ask(chat_model)
+
+    assert (answer.text, answer.warnings) == ("500 EUR.", (UNCONFIRMED_500,))
+
+
+def test_without_a_verified_citation_numbers_are_not_reported(chat_model: FakeChatModel) -> None:
+    invented = reply("500 EUR.", ("S1", "Vienna is 500 EUR."))
+    chat_model.replies = [invented, invented]
+
+    answer = ask(chat_model)
+
+    assert answer.outcome is Outcome.UNVERIFIED
+    assert not any("numbers" in warning for warning in answer.warnings)
+
+
 # Problems that only the answer step sees.
 
 
