@@ -223,7 +223,7 @@ def test_invalid_sizes_are_rejected(size: int, overlap: int, message: str) -> No
         chunk_document(document, chunk_size=size, chunk_overlap=overlap)
 
 
-# Acceptance criteria of stage 1: on the sample documents (and the fixtures) no chunk is
+# The two promises of the chunker: on the sample documents (and the fixtures) no chunk is
 # longer than chunk_size, and no sentence is lost.
 
 ACCEPTANCE_FILES = [

@@ -1,6 +1,6 @@
 """Search API: POST /search returns the chunks found for a question.
 
-Mostly a debugging and evaluation tool: it shows what the answer step (stage 4) will get as
+Mostly a debugging and evaluation tool: it shows what the answer step gets as
 sources, and with "debug": true, why each chunk is there.
 """
 

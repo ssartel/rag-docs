@@ -43,7 +43,7 @@ class Document:
 
     source_name is the original file name (e.g. "employee-handbook.md"), shown to the user
     as the source of an answer. Not a filesystem path: uploaded files live in temporary
-    locations, and the stable reference to a document will be its database id (stage 2).
+    locations, and the stable reference to a document is its database id.
     """
 
     source_name: str

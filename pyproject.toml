@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "RAG question answering over company documents with code-verified citations and refusals"
 readme = "README.md"
 authors = [
-    { name = "Alexandr Tkachenko", email = "sunxsanich@gmail.com" }
+    { name = "Alexandr Tkachenko" }
 ]
 requires-python = ">=3.15"
 dependencies = [

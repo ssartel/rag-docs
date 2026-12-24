@@ -14,6 +14,25 @@
 {"question": "How long is the probation period?", "expected_source": "onboarding-guide.md"}
 {"question": "What does the onboarding buddy do?", "expected_source": "onboarding-guide.md"}
 {"question": "What time does the first day start?", "expected_source": "onboarding-guide.md"}
+{"question": "Is the hotel limit in Vienna 500 EUR per night?", "expected_source": "expense-policy.md"}
+{"question": "Can I work remotely five days per week?", "expected_source": "employee-handbook.md"}
+{"question": "Is a password of 10 characters long enough?", "expected_source": "it-security-policy.md"}
+{"question": "Is it true that the probation period is six months?", "expected_source": "onboarding-guide.md"}
 {"question": "What is the company's parental leave policy?", "expected_source": null}
 {"question": "Who won the football world cup in 2022?", "expected_source": null}
 {"question": "How do I configure the office printer?", "expected_source": null}
+{"question": "How many days off do I get for my wedding?", "expected_source": null}
+{"question": "What is the dress code in the office?", "expected_source": null}
+{"question": "Does the company pay for a gym membership?", "expected_source": null}
+{"question": "What is the mileage rate when I use my own car?", "expected_source": null}
+{"question": "What is the spending limit for a dinner with a client?", "expected_source": null}
+{"question": "How often do I have to change my password?", "expected_source": null}
+{"question": "On which day of the month are salaries paid?", "expected_source": null}
+{"question": "How much is the Christmas bonus?", "expected_source": null}
+{"question": "What is the notice period if I resign?", "expected_source": null}
+{"question": "Can I bring my dog to the office?", "expected_source": null}
+{"question": "Where can I park near the Prešov office?", "expected_source": null}
+{"question": "Which VPN client should I install?", "expected_source": null}
+{"question": "How long does the company keep customer data?", "expected_source": null}
+{"question": "Who is the CEO of Acme Software?", "expected_source": null}
+{"question": "What is the capital of Australia?", "expected_source": null}

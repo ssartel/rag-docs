@@ -1,7 +1,7 @@
 """Find the chunks for a question: vector search, full-text search, or both fused with RRF.
 
 The three modes return the same Retrieved values, so the API, the command line, the
-evaluation script and the answer step (stage 4) treat them alike. Every result
+evaluation script and the answer step treat them alike. Every result
 keeps what each search method said about it: its rank and score in the vector search and in
 the full-text search, as far as that method was used and found it. That is the debug view.
 

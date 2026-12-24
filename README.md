@@ -1,11 +1,18 @@
 # rag-docs
 
+[![ci](https://github.com/ssartel/rag-docs/actions/workflows/ci.yml/badge.svg)](https://github.com/ssartel/rag-docs/actions/workflows/ci.yml)
+
 Question answering over company documents (RAG) with code-verified citations and honest refusals.
 
-> **Status: work in progress.** Documents can be uploaded and searched, questions get answers
-> with verified citations or a refusal, and both the search and the answers can be measured on a
-> question set (stages 0-4). Quality and release work comes next. The sections below describe
-> what exists today; planned parts are marked as such.
+```
+$ rag-docs ask "Is the hotel limit in Vienna 500 EUR per night?"
+No, the hotel limit in Vienna (a capital city abroad) is 200 EUR per night, not 500 EUR.
+
+[verified] S1  expense-policy.md > Travel and Expense Policy > Business travel > Accommodation
+    "In capital cities abroad, the limit is 200 EUR per night."
+
+answered, LLM calls: 1, tokens: 966, 1702 ms, best similarity: 0.635
+```
 
 ## Why
 
@@ -21,16 +28,52 @@ answer is worse than "I don't know". So this project is built around three rules
   really occur in the cited text;
 - if the documents do not contain the answer, the service **refuses** instead of guessing.
 
-## Roadmap
+## How it works
 
-| Stage | Result | Status |
+```mermaid
+flowchart LR
+    docs[".md, .txt, .pdf"] --> prep["Sections,<br/>chunks,<br/>embeddings"] --> db[("PostgreSQL<br/>+ pgvector")]
+    question["Question"] --> search["Hybrid search:<br/>vectors and<br/>full text"]
+    db --> search
+    search -- "similar<br/>chunks" --> llm["Chat model:<br/>answer and<br/>quotes"]
+    search -- "nothing<br/>similar" --> refusal["Refusal,<br/>no model call"]
+    llm --> check["Code checks<br/>quotes and<br/>numbers"]
+    check -. "problems:<br/>one retry" .-> llm
+    check --> answer["Answer with<br/>verified citations,<br/>or a refusal"]
+```
+
+Details: [documents](#how-documents-are-processed), [storage](#storage-and-the-documents-api),
+[search](#search), [answers](#answers).
+
+## Results
+
+Measured with real models on DeepInfra, on four short policies of a fictional company. The second
+set was written later to probe a weak spot found on the first one:
+
+| Measure | Main set (38 questions) | Held-out set (14 questions) |
 | --- | --- | --- |
-| 0. Skeleton | API and database start with one command, CI is green | ✅ Done |
-| 1. Loading and chunking | `.md`, `.txt`, `.pdf` files become chunks with heading paths and page numbers | ✅ Done |
-| 2. Embeddings and storage | Chunks with vectors in pgvector, idempotent re-upload, documents API | ✅ Done |
-| 3. Retrieval and evaluation | Hybrid search (vectors + full text, Reciprocal Rank Fusion), hit@k and MRR on a question set | ✅ Done |
-| 4. Answers with citations | `POST /ask` with verified citations and refusals, answer evaluation | ✅ Done |
-| 5. Quality and release | Real metrics in this README, non-root Docker image, public repository | Planned |
+| Answered with a verified citation from the right document | 20/20 | 6/6 |
+| Refused when the documents have no answer | 16/18 | 5/8 |
+| Citations verified | 22/22 | 9/9 |
+| Median time per question | 1.1 s | 1.5 s |
+
+In all five missed refusals the text is honest ("The sources do not specify..."), but the model
+marked it as an answer and quoted a related fact, so a program that reads only the status would be
+misled. No answer contained an invented fact. The sets are small and the documents few: the
+numbers show that the pipeline works, not how it does on a large collection. More in
+[answer quality](#answer-quality) and [retrieval quality](#retrieval-quality).
+
+## Design decisions
+
+| Decision | Why | What it costs |
+| --- | --- | --- |
+| Citations and numbers are checked by code, not by the prompt | A prompt asks the model not to invent quotes; only a comparison with the source shows whether it did | A paraphrased quote is rejected even when it is right |
+| One retry with the list of problems, then a warning | Most mistakes in the form of a reply can be fixed by the model; endless retries cost time and money | The slowest answer takes two model calls |
+| Two ways to refuse: a similarity threshold and the model itself | The threshold saves a model call on questions far from the documents; close ones need reading | No threshold separates the two groups, so the model has the last word |
+| One PostgreSQL for text, vectors and full-text search | One transaction replaces a document with all its chunks; one service to run and back up | A dedicated vector database may fit very large collections better |
+| Hybrid search merged by rank (RRF) | Vectors find other wording, full text finds exact words; ranks can be merged without comparing unlike scores | The scores say nothing about how good a match is |
+| No LangChain or LlamaIndex | Every step can be inspected, tested and fixed | More code to maintain |
+| Any OpenAI-compatible provider, set by environment variables | No lock-in: a hosted or a local model without code changes | Only features that such providers share |
 
 ## Tech stack
 
@@ -43,15 +86,13 @@ answer is worse than "I don't know". So this project is built around three rules
 | Database access | psycopg 3 with a connection pool, plain SQL, numbered SQL migrations |
 | Tooling | uv, Docker Compose, GitHub Actions, ruff, pytest |
 
-No LangChain or LlamaIndex: chunking, retrieval and citation checks are written by hand, so every
-step can be inspected, tested and fixed when the defaults are not good enough.
-
 ## Quick start
 
-Requirements: Docker with Compose v2.
+Requirements: Docker with Compose v2, and an API key of [DeepInfra](https://deepinfra.com) or another
+OpenAI-compatible provider.
 
 ```bash
-git clone <repository-url> rag-docs
+git clone https://github.com/ssartel/rag-docs.git
 cd rag-docs
 cp .env.example .env      # then set LLM_API_KEY: the app does not start without it
 docker compose up -d --build
@@ -128,11 +169,16 @@ drop and recreate the tables, so the database name must end with `test`. A fresh
 `docker compose exec db createdb -U <user> rag_test`.
 
 The same checks run in GitHub Actions on pushes to `main` and on pull requests into `main`, with
-pgvector as a service container, so the integration tests always run in CI.
+pgvector as a service container, so the integration tests always run in CI. A second job builds the
+image, checks that it does not run as root, and starts the stack as in the quick start.
 
 While the stack runs, source changes in `src/` are reloaded automatically: the project folder is
 mounted into the container. Rebuild the image (`docker compose up -d --build`) only after changing
 dependencies or the `rag-docs` command in `[project.scripts]`.
+
+The container runs as an unprivileged user with id 1000, the usual id of the first Linux user. If
+yours is different (`id -u`), the app may be unable to read `.env` or save evaluation reports in
+the mounted folder: set `user: "<uid>:<gid>"` for `app` in `docker-compose.override.yaml`.
 
 ### Optional: reverse proxy
 
@@ -159,7 +205,7 @@ about file formats, and a new format only needs a new parser.
 Each chunk carries its own heading path (for example `Employee Handbook > Vacation > Carry-over`)
 and page number, so a search result or a citation always knows where it came from.
 
-### PDF (done)
+### PDF
 
 - One section per page that has text; pages are numbered from 1, as in a PDF viewer. Blank pages
   produce nothing but keep the numbering of the following pages correct.
@@ -181,7 +227,7 @@ Known limitations:
   sentence, so that last line moves to the next page.
 - Multi-column layouts may mix the text of the columns.
 
-### Markdown (done)
+### Markdown
 
 - One section per heading. Each section knows its full heading path, for example
   `Employee Handbook > Vacation > Carry-over`. Text before the first heading gets an empty path.
@@ -201,14 +247,14 @@ Known limitations:
 - YAML front matter becomes part of the first section's text.
 - Inline formatting in headings (`**bold**`, links) is kept as written.
 
-### Plain text (done)
+### Plain text
 
 - The whole file is one section with an empty heading path: plain text has no markup, so a
   short first line or a line starting with `#` stays ordinary text.
 - Paragraphs, line breaks inside them, Windows line endings and a UTF-8 byte order mark are
   handled the same way as in Markdown.
 
-### Loading files (done)
+### Loading files
 
 - The file extension picks the parser, in any letter case: `.md`, `.txt` or `.pdf`. Any other
   type is rejected with an error that names it and lists the supported types.
@@ -225,7 +271,7 @@ Known limitations:
 - Only UTF-8 text; the encoding is not guessed.
 - The type is decided by the extension alone, not by the contents.
 
-### Chunking (done)
+### Chunking
 
 - Sections are split into chunks of at most `CHUNK_SIZE` characters, cutting at the largest
   boundary that works: between paragraphs while they fit, then between sentences, then between
@@ -345,14 +391,16 @@ Each question is embedded once and shared by the vector and hybrid modes. The co
 before any provider request if an expected document is not in the database. Every report is also
 saved in `eval-reports/` (git-ignored; `--reports-dir` chooses another folder).
 
-**Retrieval quality.** `rag-docs eval test_data/eval/questions.jsonl` with `BAAI/bge-m3` on
-DeepInfra, k = 5, 16 questions with an answer and 3 without:
+### Retrieval quality
+
+`rag-docs eval test_data/eval/questions.jsonl` with `BAAI/bge-m3` on DeepInfra, k = 5, 20 questions
+with an answer and 18 without:
 
 | Mode | hit@1 | hit@5 | MRR |
 | --- | --- | --- | --- |
-| vector | 1.000 (16/16) | 1.000 (16/16) | 1.000 |
-| text | 1.000 (16/16) | 1.000 (16/16) | 1.000 |
-| hybrid | 1.000 (16/16) | 1.000 (16/16) | 1.000 |
+| vector | 1.000 (20/20) | 1.000 (20/20) | 1.000 |
+| text | 1.000 (20/20) | 1.000 (20/20) | 1.000 |
+| hybrid | 1.000 (20/20) | 1.000 (20/20) | 1.000 |
 
 All three modes reach the ceiling, so this question set cannot tell them apart. There are four
 documents on clearly different topics, a result counts as relevant when it comes from the
@@ -362,8 +410,9 @@ place the modes differ, in both directions, which hit@k and MRR do not measure. 
 with the answer marked at chunk level, is needed to compare the modes.
 
 Best cosine similarity: the lowest among questions with an answer is 0.538, the highest among
-questions without one is 0.514. A refusal threshold between them would be fragile, so answers use
-a lower threshold and let the model refuse the rest (see [Answers](#answers)).
+questions without one is 0.654. The two groups overlap, so no threshold can separate them: answers
+use a low one (0.45) that stops only questions far from the documents, and the model refuses the
+rest (see [Answers](#answers)).
 
 Known limitations:
 
@@ -393,6 +442,11 @@ question
 dropped. A quote must occur in the text of the cited source word for word; letter case, spacing
 and typographic quotes and dashes are ignored, but a changed, missing or cut word or number fails.
 A quote of fewer than three words fails too: it proves nothing.
+
+**Numbers are checked too.** A real quote does not stop the model from writing 500 where the quote
+says 200. So every number written in digits in the answer must be in a verified quote or in the
+question, compared by value (`1,000` = `1 000`, `4` = "four"). Otherwise the model is asked to fix
+the answer, and if the number stays, the answer carries a warning.
 
 **Two ways to refuse.** A question unlike anything in the documents is refused by the similarity
 threshold, without a paid model call. A question on a close topic goes to the model, which can
@@ -426,30 +480,45 @@ rag-docs ask "What is the hotel limit per night in Vienna?"
 A refusal is a normal result (200), not an HTTP error. No database connection is held while the
 model is writing its reply.
 
-**Answer quality.** `rag-docs eval test_data/eval/questions.jsonl --answers` asks the real model
-every question. Results with the default settings (DeepInfra, k = 5):
+### Answer quality
 
-| Measure | Result |
-| --- | --- |
-| Answered with a verified citation from the expected document | 16/16 |
-| Refused when the documents have no answer | 3/3 (one by the threshold, two by the model) |
-| Citations verified | 16/16 |
-| Questions that needed a request to fix the reply | 0/19 |
-| Tokens for all 19 questions | 16,726 |
-| Time per question, median / longest | 1.9 s / 4.4 s |
+`rag-docs eval FILE --answers` asks the real model every question of a file. Results with the default
+settings (DeepInfra, k = 5):
+
+| Measure | `questions.jsonl` | `holdout.jsonl` |
+| --- | --- | --- |
+| Answered with a verified citation from the expected document | 20/20 | 6/6 |
+| Refused when the documents have no answer | 16/18 | 5/8 |
+| ... of them by the threshold, without a model call | 3 | 1 |
+| Citations verified | 22/22 | 9/9 |
+| Questions that needed a request to fix the reply | 0/38 | 2/14 |
+| Tokens for all questions | 32,407 | 14,388 |
+| Time per question, median / longest | 1.1 s / 6.2 s | 1.5 s / 4.5 s |
 
 The check looks at where an answer comes from, not at whether it is right, so the report also
-prints every answer with its quotes, and the answers were read against the documents. Turning
-JSON mode off gave the same counts. Three harder cases, checked separately, also worked: a
-question that needs two documents, a question in Slovak about the English documents, and a
-document with a hidden "ignore previous instructions".
+prints every answer with its quotes, and the answers were read against the documents.
+
+- **False premises.** Four questions assume something wrong ("Is the hotel limit in Vienna 500 EUR
+  per night?"). The model corrected all four.
+- **Missed refusals.** Asked how often a password has to be changed, the model says that the sources
+  do not specify it, but marks the reply as an answer and quotes the rule about password length.
+  All five misses are of this kind, and the eight held-out questions without an answer were written
+  to provoke it. A clearer rule in the prompt changed none of the counts on either set, so it was
+  reverted.
+- **Harder cases, checked separately:** a question that needs two documents, a question in Slovak
+  about the English documents, and a document with a hidden "ignore previous instructions" all
+  worked.
+- **JSON mode** made no difference to the counts on an earlier set of 19 questions.
 
 Known limitations:
 
-- The question set is small and easy: 16 questions on four short documents. The results show that
-  the pipeline works, not how it does on a large collection of similar documents.
+- The question sets are small, and the documents are four short texts. The results show that the
+  pipeline works, not how it does on a large collection of similar documents.
+- When the documents hold only a related fact, a refusal can come back with the outcome `answered`.
 - A verified quote proves that the words are in the document, not that the answer follows from
-  them.
+  them. The number check catches only wrong digits: not a wrong "five days" in words, a lost "not",
+  or a right number about the wrong thing. A number the model computed or converted is reported
+  even when it is right.
 - The model reads the text of the documents, so prompt injection cannot be ruled out. The prompt
   marks the sources as data, documents cannot forge the source tags, and an answer without a real
   quote is marked `unverified`.
@@ -477,6 +546,7 @@ src/rag_docs/
     prompt.py          the rules and the numbered sources
     parsing.py         finds the JSON in the model's reply
     citations.py       checks every quote against the source it cites
+    numbers.py         finds numbers of the answer that no verified quote states
     evaluation.py      checks the answers on a question file; the Markdown report
   storage/
     migrations/        numbered SQL files: the database schema
@@ -499,7 +569,8 @@ src/rag_docs/
 tests/                 unit and integration tests, small fixture files
 test_data/
   sample_docs/         four policy documents of a fictional company
-  eval/questions.jsonl 19 evaluation questions (16 answerable, 3 out of scope)
+  eval/questions.jsonl 38 evaluation questions (20 with an answer, 18 without)
+  eval/holdout.jsonl   14 more, written later to probe missed refusals (6 with an answer, 8 without)
 docker/db/init/        first start of the database: pgvector, the rag_test database
 ```
 

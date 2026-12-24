@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).parents[1]
 SAMPLE_DOCS = ROOT / "test_data" / "sample_docs"
 QUESTIONS = ROOT / "test_data" / "eval" / "questions.jsonl"
+HOLDOUT = ROOT / "test_data" / "eval" / "holdout.jsonl"
 
 
 # --- Metrics --------------------------------------------------------------------------------
@@ -82,11 +83,19 @@ def write_lines(tmp_path: Path, *lines: str) -> Path:
 def test_the_project_question_file_loads() -> None:
     questions = load_questions(QUESTIONS)
 
-    assert len(questions) == 19
-    assert sum(question.answerable for question in questions) == 16
+    assert len({question.question for question in questions}) == len(questions) == 38
+    assert sum(question.answerable for question in questions) == 20
     assert questions[6] == EvalQuestion(
         "What is the hotel limit per night in Vienna?", "expense-policy.md"
     )
+
+
+def test_the_holdout_questions_are_new() -> None:
+    holdout = load_questions(HOLDOUT)
+
+    assert sum(question.answerable for question in holdout) == 6
+    assert len({question.question for question in holdout}) == len(holdout) == 14
+    assert not {q.question for q in holdout} & {q.question for q in load_questions(QUESTIONS)}
 
 
 def test_blank_lines_are_skipped_and_questions_stripped(tmp_path: Path) -> None:
@@ -239,12 +248,12 @@ def test_evaluate_every_mode(sample_docs: psycopg.Connection, embedder: FakeEmbe
     # Vector and hybrid mode share the question vectors: every question is embedded once.
     assert sorted(embedder.embedded_texts) == sorted(question.question for question in questions)
     for report in reports:
-        assert len(report.results) == 19
+        assert len(report.results) == 38
         assert all(len(result.sources) <= 5 for result in report.results)
     vector, text, hybrid = reports
     # Full-text search finds the expected document of every answerable question: words of
     # each question occur in its document.
-    assert text.metrics.hits_at_k == 16
+    assert text.metrics.hits_at_k == 20
     assert all(result.best_similarity is None for result in text.results)
     assert all(result.best_similarity is not None for result in vector.results)
     for result in vector.results:
@@ -253,4 +262,4 @@ def test_evaluate_every_mode(sample_docs: psycopg.Connection, embedder: FakeEmbe
             assert result.rank == first_relevant_rank(result.sources, expected)
         else:
             assert result.rank is None
-    assert hybrid.metrics.questions == 16
+    assert hybrid.metrics.questions == 20

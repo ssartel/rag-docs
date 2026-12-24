@@ -36,10 +36,6 @@ jobs:
           --health-timeout 5s
           --health-retries 30
 
-    env:
-      # Without it the integration tests are skipped; here they must run.
-      TEST_DATABASE_URL: postgresql://rag:rag@localhost:5432/rag_test
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,5 +57,48 @@ jobs:
       - name: Run ruff format check
         run: uv run ruff format --check
 
-      - name: Run tests
-        run: uv run pytest
+      # No TEST_DATABASE_URL here: the unit tests must pass without a database.
+      - name: Run unit tests
+        run: uv run pytest -m "not integration"
+
+      - name: Run integration tests
+        env:
+          # Without it the integration tests are skipped; here they must run.
+          TEST_DATABASE_URL: postgresql://rag:rag@localhost:5432/rag_test
+        run: uv run pytest -m integration
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The quick start of the README. The key is a placeholder: the app needs one to start,
+      # but nothing here calls the provider.
+      - name: Create .env
+        run: |
+          cp .env.example .env
+          echo "LLM_API_KEY=placeholder" >> .env
+
+      - name: Build the image
+        run: docker compose build
+
+      # Without the project folder that Docker Compose mounts: the image must work on its own.
+      - name: Check the image
+        run: |
+          uid="$(docker run --rm rag-docs-app id -u)"
+          echo "The container runs as uid $uid"
+          test "$uid" -ne 0
+          docker run --rm rag-docs-app python -c "import rag_docs.main"
+
+      - name: Start the stack
+        run: docker compose up -d --wait --wait-timeout 120
+
+      - name: Check the API
+        run: curl --fail --silent --show-error http://localhost:8000/health
+
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs

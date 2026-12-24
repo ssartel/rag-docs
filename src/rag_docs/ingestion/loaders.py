@@ -92,7 +92,7 @@ def _decode(data: bytes) -> str:
 
     Other encodings are rejected instead of decoded with replacement characters: garbled
     text would load without an error and fail much later, when quotes from it cannot be
-    verified against the source (stage 4).
+    verified against the source.
     """
     try:
         text = data.decode("utf-8-sig")
@@ -103,7 +103,7 @@ def _decode(data: bytes) -> str:
         )
         raise DocumentLoadError(msg) from error
     # UTF-16 without a byte order mark and many binary files are valid UTF-8 byte by byte,
-    # but full of NUL characters. PostgreSQL cannot store NUL in text columns (stage 2).
+    # but full of NUL characters. PostgreSQL cannot store NUL in text columns.
     if "\x00" in text:
         msg = "the file contains NUL characters: it is binary or UTF-16, not UTF-8 text"
         raise DocumentLoadError(msg)

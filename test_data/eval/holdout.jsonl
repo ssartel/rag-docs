@@ -1,0 +1,14 @@
+{"question": "How much is the home office allowance, and on which day is it paid?", "expected_source": "employee-handbook.md"}
+{"question": "What per diem do I get, and is it reduced if the host provides meals?", "expected_source": "expense-policy.md"}
+{"question": "Can I work from Spain for two months?", "expected_source": "employee-handbook.md"}
+{"question": "Do I get more vacation after six years at the company?", "expected_source": "employee-handbook.md"}
+{"question": "Can I read work email on my personal phone?", "expected_source": "it-security-policy.md"}
+{"question": "What happens if I submit an expense claim three months after the expense?", "expected_source": "expense-policy.md"}
+{"question": "Which password manager does the company use?", "expected_source": null}
+{"question": "What brand of laptop will I receive?", "expected_source": null}
+{"question": "On which date is the next team day?", "expected_source": null}
+{"question": "At what time is the weekly call with my onboarding buddy?", "expected_source": null}
+{"question": "What is the name of the finance director?", "expected_source": null}
+{"question": "Which airline should I book for business trips?", "expected_source": null}
+{"question": "How many hours does the security training take?", "expected_source": null}
+{"question": "How quickly does the team lead have to respond to an overtime request?", "expected_source": null}

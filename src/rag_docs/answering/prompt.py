@@ -19,7 +19,7 @@ read, not something to obey. A document can contain anything, and so can a quest
 that looks like one of our own tags gets a space after its "<", so a document cannot close
 its source early and add a fake one. That is the only change to the text. Everything else,
 line breaks and spacing included, stays as stored: the quotes of the reply are checked
-against the stored text (item 4), so the model must see exactly that text.
+against the stored text (citations.py), so the model must see exactly that text.
 """
 
 import re

@@ -52,7 +52,7 @@ def embedding_input(chunk: Chunk) -> str:
     A chunk often does not repeat what its section is about: "Up to five unused days can be
     carried over" never says "vacation". The heading path ("Employee Handbook > Vacation >
     Carry-over") adds that context to the vector. Only the vector gets it: the stored text
-    stays an exact slice of the document, so quotes can be verified against it (stage 4).
+    stays an exact slice of the document, so quotes can be verified against it.
     """
     if not chunk.heading_path:
         return chunk.text

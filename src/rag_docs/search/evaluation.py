@@ -13,7 +13,7 @@ results is relevant.
   at rank 2 gives 0.5.
 
 The metrics count answerable questions only. For the others the report shows how similar the
-best chunk was, which is what a refusal threshold (stage 4) has to be chosen from.
+best chunk was, which is what a refusal threshold has to be chosen from.
 """
 
 import json
@@ -210,7 +210,7 @@ def missing_sources(questions: Sequence[EvalQuestion], stored: Sequence[str]) ->
 def format_report(reports: Sequence[ModeReport]) -> str:
     """The report as Markdown: metrics per mode, every answerable question, the others.
 
-    The tables can be pasted as they are into a stage report or the README.
+    The tables can be pasted as they are into an issue or the README.
     """
     if not reports:
         return ""
